@@ -109,6 +109,7 @@ impl Out {
                 Kind::Get { fid, .. } => enc(&Peer::Get { fid })?,
                 Kind::Chunk(c) => enc(&Peer::Chunk(c))?,
                 Kind::Member { .. } => bail!("not applicable"),
+							  Kind::Leave => bail!("not applicable"),
             },
             Mode::Group { gid, key } => {
                 let blob = mk_sealed(&self.ident, key, &aad_for_group(gid), kind)?;
