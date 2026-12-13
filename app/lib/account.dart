@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
+import 'dart:ui' show Brightness, Color;
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
