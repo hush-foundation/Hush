@@ -69,13 +69,52 @@ pub struct Member {
     pub addr: Option<String>,
 }
 
-#[derive(Serialize, Deserialize, Clone)]
+#[derive(Serialize, Deserialize, Clone, Default)]
 pub struct GroupRec {
     pub gid: String,
     pub name: String,
     pub key: String,
     pub star_host: Option<String>,
     pub members: Vec<Member>,
+    /// Public key (hex) of the owner. Empty on groups made before 0.6: those have no moderation.
+    #[serde(default)]
+    pub owner: String,
+    #[serde(default)]
+    pub admins: Vec<String>,
+    #[serde(default)]
+    pub banned: Vec<String>,
+    /// Timed-out members: (public key hex, until unix seconds).
+    #[serde(default)]
+    pub muted: Vec<(String, u64)>,
+    #[serde(default)]
+    pub about: String,
+    /// Group accent colour (ARGB, 0 = default) and icon number.
+    #[serde(default)]
+    pub color: u32,
+    #[serde(default)]
+    pub icon: u8,
+    /// Owner switch: ask every member's app to block screenshots in this chat.
+    #[serde(default)]
+    pub shots: bool,
+    /// Grows each time a member is removed and the key is replaced.
+    #[serde(default)]
+    pub epoch: u32,
+}
+
+impl GroupRec {
+    pub fn is_admin(&self, pk: &str) -> bool {
+        !self.owner.is_empty() && (self.owner == pk || self.admins.iter().any(|a| a == pk))
+    }
+}
+
+/// A message waiting for its send time (group chats only).
+#[derive(Serialize, Deserialize, Clone)]
+pub struct Sched {
+    pub id: u64,
+    /// Conversation key, as written by `key_str`.
+    pub key: String,
+    pub text: String,
+    pub at: u64,
 }
 
 #[derive(Serialize, Deserialize, Clone)]
@@ -104,6 +143,17 @@ pub struct Vault {
     /// Disappearing-message timer per chat (seconds, absent = keep).
     #[serde(default)]
     pub ttl: HashMap<String, u32>,
+    /// People we blocked (public key hex): their links are dropped and nothing from them is shown.
+    #[serde(default)]
+    pub blocked: Vec<String>,
+    /// People we ignore: they stay friends but their messages are not shown.
+    #[serde(default)]
+    pub ignored: Vec<String>,
+    #[serde(default)]
+    pub sched: Vec<Sched>,
+    /// Set to stop pictures, videos and audio from friends opening by themselves.
+    #[serde(default)]
+    pub no_auto_media: bool,
 }
 
 impl Vault {

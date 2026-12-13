@@ -29,6 +29,18 @@ pub struct Msg {
     pub col: usize,
     pub text: String,
     pub sys: bool,
+    /// A picture, video, audio clip or file the chat can show.
+    #[serde(default)]
+    pub file: Option<FileRef>,
+}
+
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+pub struct FileRef {
+    pub path: String,
+    pub name: String,
+    /// image | video | audio | file
+    pub kind: String,
+    pub size: u64,
 }
 
 pub struct Convo {
@@ -148,7 +160,7 @@ pub struct App {
     invites: Vec<([u8; 32], GroupInv, bool)>,
     incoming: Vec<In>,
     outgoing: HashMap<[u8; 16], OutFile>,
-    streaming: HashSet<[u8; 16]>,
+    streaming: HashMap<[u8; 16], u8>,
     dirty: bool,
     want: HashMap<[u8; 32], Dl>,
     serving: HashSet<([u8; 32], [u8; 32])>,
@@ -246,7 +258,7 @@ impl App {
             invites: vec![],
             incoming: vec![],
             outgoing: HashMap::new(),
-            streaming: HashSet::new(),
+            streaming: HashMap::new(),
             dirty: false,
             want: HashMap::new(),
             serving: HashSet::new(),
@@ -322,9 +334,13 @@ impl App {
             .map(|(i, c)| {
                 let online = matches!(&c.key, Some(Key::Dm(pk)) if self.by_peer.contains_key(pk));
                 let last: String = c.lines.last().map(|m| m.text.chars().take(60).collect()).unwrap_or_default();
+                let (gcolor, gicon) = match &c.key {
+                    Some(Key::Group(g)) => self.group(g).map(|g| (g.color, g.icon)).unwrap_or((0, 0)),
+                    _ => (0, 0),
+                };
                 json!({"i":i,"title":c.title,"kind":kind(&c.key),"unread":c.unread,"online":online,"last":last,
                     "pk": match &c.key { Some(Key::Dm(pk)) => hex(pk), _ => String::new() },
-                    "ttl": self.ttl_of(&c.key)})
+                    "ttl": self.ttl_of(&c.key), "gcolor": gcolor, "gicon": gicon})
             })
             .collect();
         let lines: Vec<_> = self.convos[self.cur]
@@ -333,8 +349,37 @@ impl App {
             .rev()
             .take(300)
             .rev()
-            .map(|m| json!({"ts":m.ts,"who":m.who,"col":m.col,"text":m.text,"sys":m.sys}))
+            .map(|m| json!({"ts":m.ts,"who":m.who,"col":m.col,"text":m.text,"sys":m.sys,"file":m.file}))
             .collect();
+        let me_h = hex(&self.ident.pk);
+        let group = match &self.convos[self.cur].key {
+            Some(Key::Group(gid)) => self.group(gid).map(|g| {
+                let role = |p: &str| if g.owner == p { "owner" } else if g.admins.iter().any(|a| a == p) { "admin" } else { "member" };
+                let members: Vec<_> = g
+                    .members
+                    .iter()
+                    .map(|m| {
+                        let online = unhex32(&m.pk).map(|p| self.by_peer.contains_key(&p)).unwrap_or(false);
+                        json!({"pk":m.pk,"name":self.name_hex(&m.pk),"role":role(&m.pk),"muted":self.mute_until(&g, &m.pk),
+                            "online":online,"friend":unhex32(&m.pk).map(|p| self.is_contact(&p)).unwrap_or(false)})
+                    })
+                    .collect();
+                let banned: Vec<_> = g.banned.iter().map(|b| json!({"pk":b,"name":self.name_hex(b)})).collect();
+                json!({"gid":g.gid,"name":g.name,"about":g.about,"color":g.color,"icon":g.icon,"shots":g.shots,
+                    "owner":g.owner,"role":role(&me_h),"legacy":g.owner.is_empty(),"members":members,"banned":banned})
+            }),
+            _ => None,
+        };
+        let sched: Vec<_> = match &self.convos[self.cur].key {
+            Some(k) => {
+                let ks = key_str(k);
+                self.vault.sched.iter().filter(|s| s.key == ks).map(|s| json!({"id":s.id.to_string(),"text":s.text,"at":s.at})).collect()
+            }
+            None => vec![],
+        };
+        let people = |v: &Vec<String>| -> Vec<serde_json::Value> {
+            v.iter().map(|p| json!({"pk":p,"name":self.name_hex(p)})).collect()
+        };
         let contacts: Vec<_> = self
             .vault
             .contacts
@@ -348,6 +393,8 @@ impl App {
             "id": hex(&self.ident.pk), "invite": if addr.is_empty() { hex(&self.ident.pk) } else { format!("{}@{}", hex(&self.ident.pk), addr) },
             "addr": addr, "tor": self.tor, "torState": self.tor_state, "merr": self.media_err, "status": self.status, "tz": self.vault.tz, "socks": self.net.socks.load(std::sync::atomic::Ordering::Relaxed),
             "contacts": contacts, "convos": convos, "lines": lines, "requests": self.requests_json(),
+            "group": group, "sched": sched, "blocked": people(&self.vault.blocked), "ignored": people(&self.vault.ignored),
+            "autoMedia": !self.vault.no_auto_media,
             "me": self.pjson(Some(&self.vault.profile))
         })
         .to_string()
@@ -413,7 +460,7 @@ impl App {
         }
         let pos = c.lines.iter().rposition(|m| m.ts <= ts).map_or(0, |p| p + 1);
         let col = col_of(&who);
-        c.lines.insert(pos, Msg { ts, who, col, text, sys });
+        c.lines.insert(pos, Msg { ts, who, col, text, sys, file: None });
         if c.lines.len() > 2000 {
             c.lines.drain(..500);
         }
@@ -502,7 +549,7 @@ impl App {
     }
 
     fn dial(&mut self, pk: [u8; 32], addr: String) {
-        if self.by_peer.contains_key(&pk) || !self.dialing.insert(pk) {
+        if self.is_blocked(&pk) || self.by_peer.contains_key(&pk) || !self.dialing.insert(pk) {
             return;
         }
         let n = self.net.clone();
@@ -561,6 +608,345 @@ impl App {
         }
     }
 
+
+    // ------------------------------------------------------------ people and groups (0.6)
+
+    fn name_hex(&self, h: &str) -> String {
+        unhex32(h).map(|p| self.name_of(&p)).unwrap_or_else(|_| h.chars().take(8).collect())
+    }
+
+    fn is_blocked(&self, pk: &[u8; 32]) -> bool {
+        let h = hex(pk);
+        self.vault.blocked.iter().any(|b| *b == h)
+    }
+
+    fn is_ignored(&self, pk: &[u8; 32]) -> bool {
+        let h = hex(pk);
+        self.vault.ignored.iter().any(|b| *b == h)
+    }
+
+    /// Take a conversation out of the list (the home page stays).
+    fn remove_convo(&mut self, k: &Key) {
+        if let Some(i) = self.convos.iter().position(|c| c.key.as_ref() == Some(k)) {
+            self.convos.remove(i);
+            if self.cur == i {
+                self.cur = 0;
+            } else if self.cur > i {
+                self.cur -= 1;
+            }
+            self.dirty = true;
+        }
+    }
+
+    fn drop_link(&mut self, pk: &[u8; 32]) {
+        if let Some(id) = self.by_peer.remove(pk) {
+            self.conns.remove(&id);
+        }
+        self.dialing.remove(pk);
+        self.pending.remove(pk);
+    }
+
+    /// End a friendship on our side (nothing is sent).
+    fn remove_friend(&mut self, pk: &[u8; 32]) {
+        let h = hex(pk);
+        self.vault.contacts.retain(|c| c.pk != h);
+        self.vault.requests.retain(|r| r.pk != h);
+        self.vault.profiles.remove(&h);
+        self.remove_convo(&Key::Dm(*pk));
+        self.save();
+        self.gc_media();
+    }
+
+    fn block(&mut self, pk: [u8; 32]) {
+        if pk == self.ident.pk {
+            return;
+        }
+        let h = hex(&pk);
+        if !self.vault.blocked.contains(&h) {
+            self.vault.blocked.push(h.clone());
+        }
+        self.vault.ignored.retain(|x| *x != h);
+        self.drop_link(&pk);
+        self.remove_friend(&pk);
+    }
+
+    fn mute_until(&self, g: &GroupRec, pk: &str) -> u64 {
+        let t = now();
+        g.muted.iter().find(|(p, u)| p == pk && *u > t).map(|(_, u)| *u).unwrap_or(0)
+    }
+
+    fn group_state(&self, g: &GroupRec, removed: Vec<[u8; 32]>) -> Option<GroupState> {
+        let pk = |h: &String| unhex32(h).ok();
+        Some(GroupState {
+            gid: unhex(&g.gid).ok().and_then(|v| <[u8; 16]>::try_from(v).ok())?,
+            epoch: g.epoch,
+            key: unhex32(&g.key).ok()?,
+            name: g.name.clone(),
+            about: g.about.clone(),
+            color: g.color,
+            icon: g.icon,
+            shots: g.shots,
+            owner: pk(&g.owner)?,
+            admins: g.admins.iter().filter_map(pk).collect(),
+            members: g.members.iter().filter_map(|m| pk(&m.pk).map(|p| (p, m.addr.clone()))).collect(),
+            removed,
+            banned: g.banned.iter().filter_map(pk).collect(),
+            muted: g.muted.iter().filter_map(|(p, u)| pk(p).map(|p| (p, *u))).collect(),
+        })
+    }
+
+    /// Send the current state of a group to every member we can reach right now.
+    fn sync_group(&self, gid: &[u8; 16], removed: Vec<[u8; 32]>) {
+        let Some(g) = self.group(gid) else { return };
+        let Some(st) = self.group_state(&g, removed) else { return };
+        for m in &g.members {
+            if let Ok(p) = unhex32(&m.pk) {
+                if p != self.ident.pk {
+                    self.send_to(p, &Peer::GroupSync(st.clone()));
+                }
+            }
+        }
+    }
+
+    /// A member reconnected: if we run the group, bring them up to date.
+    fn sync_group_to(&self, peer: [u8; 32]) {
+        let me = hex(&self.ident.pk);
+        let ph = hex(&peer);
+        for g in &self.vault.groups {
+            if g.is_admin(&me) && g.members.iter().any(|m| m.pk == ph) {
+                if let Some(st) = self.group_state(g, vec![]) {
+                    self.send_to(peer, &Peer::GroupSync(st));
+                }
+            }
+        }
+    }
+
+    fn on_group_sync(&mut self, peer: [u8; 32], mut st: GroupState) {
+        st.sanitize();
+        let me = hex(&self.ident.pk);
+        let ph = hex(&peer);
+        let gid = st.gid;
+        let Some(idx) = self.vault.groups.iter().position(|g| g.gid == hex(&gid)) else { return };
+        let old = self.vault.groups[idx].clone();
+        if !old.is_admin(&ph) || st.epoch < old.epoch {
+            return;
+        }
+        let from_owner = old.owner == ph;
+        let hexes = |v: &[[u8; 32]]| -> Vec<String> {
+            let mut o: Vec<String> = v.iter().map(|p| hex(p)).collect();
+            o.sort();
+            o
+        };
+        let mut old_admins = old.admins.clone();
+        old_admins.sort();
+        let new_admins = hexes(&st.admins);
+        let new_owner = hex(&st.owner);
+        // only the owner may change the owner, the admins and the screenshot switch
+        if !from_owner && (new_owner != old.owner || new_admins != old_admins || st.shots != old.shots) {
+            return;
+        }
+        let removed = hexes(&st.removed);
+        for r in &removed {
+            if *r == old.owner || (!from_owner && old.admins.contains(r)) {
+                return;
+            }
+        }
+        let key_changes = st.epoch > old.epoch;
+        if !key_changes && hex(&st.key) != old.key {
+            return;
+        }
+        let banned = hexes(&st.banned);
+        let t = now();
+        let mut members: Vec<Member> = old.members.clone();
+        for (p, a) in &st.members {
+            let h = hex(p);
+            if removed.contains(&h) || banned.contains(&h) {
+                continue;
+            }
+            let a = a.clone().filter(|a| a.len() < 200);
+            match members.iter_mut().find(|m| m.pk == h) {
+                Some(m) => {
+                    if m.addr.is_none() {
+                        m.addr = a;
+                    }
+                }
+                None => members.push(Member { pk: h, addr: a }),
+            }
+        }
+        members.retain(|m| !removed.contains(&m.pk) && !banned.contains(&m.pk));
+        let key = Key::Group(gid);
+        if !members.iter().any(|m| m.pk == me) {
+            // we were taken out: forget the group
+            self.vault.groups.remove(idx);
+            self.remove_convo(&key);
+            self.save();
+            self.sys(&format!("You were removed from “{}”", old.name));
+            return;
+        }
+        let gr = &mut self.vault.groups[idx];
+        gr.name = st.name.clone();
+        gr.about = st.about.clone();
+        gr.color = st.color;
+        gr.icon = st.icon;
+        gr.shots = st.shots;
+        gr.owner = new_owner.clone();
+        gr.admins = new_admins.clone();
+        gr.banned = banned;
+        gr.muted = st.muted.iter().filter(|(_, u)| *u > t).map(|(p, u)| (hex(p), *u)).collect();
+        gr.members = members;
+        if key_changes {
+            gr.key = hex(&st.key);
+            gr.epoch = st.epoch;
+        }
+        let new = gr.clone();
+        self.save();
+        let by = self.name_of(&peer);
+        let mut notes: Vec<String> = vec![];
+        if new.name != old.name {
+            notes.push(format!("{by} renamed the group to “{}”", new.name));
+        }
+        if new.shots != old.shots {
+            notes.push(if new.shots { "Screenshots are now blocked in this chat".into() } else { "Screenshots are allowed again".into() });
+        }
+        if new.owner != old.owner {
+            notes.push(format!("{} is now the owner", self.name_hex(&new.owner)));
+        }
+        for a in new.admins.iter().filter(|a| !old.admins.contains(a)) {
+            notes.push(format!("{} is now an admin", self.name_hex(a)));
+        }
+        for r in &removed {
+            notes.push(format!("{} was removed from the group", self.name_hex(r)));
+        }
+        for (p, u) in &new.muted {
+            if !old.muted.iter().any(|(q, v)| q == p && v == u) {
+                notes.push(format!("{} was timed out", self.name_hex(p)));
+            }
+        }
+        for n in notes {
+            self.push(&key, "", &n, true);
+        }
+        let i = self.idx_of(&key);
+        self.convos[i].title = self.title(&key);
+        self.dirty = true;
+    }
+
+    fn on_kicked(&mut self, peer: [u8; 32], gid: [u8; 16], ban: bool) {
+        let Some(idx) = self.vault.groups.iter().position(|g| g.gid == hex(&gid)) else { return };
+        if !self.vault.groups[idx].is_admin(&hex(&peer)) || hex(&self.ident.pk) == self.vault.groups[idx].owner {
+            return;
+        }
+        let g = self.vault.groups.remove(idx);
+        self.remove_convo(&Key::Group(gid));
+        self.save();
+        self.sys(&format!("You were {} “{}”", if ban { "banned from" } else { "removed from" }, g.name));
+    }
+
+    /// The group in the open chat, if it is a group and we may run it.
+    fn admin_group(&self) -> Result<GroupRec> {
+        let Some(Key::Group(gid)) = self.convos[self.cur].key.clone() else { bail!("open a group chat first") };
+        let g = self.group(&gid).ok_or_else(|| anyhow!("unknown group"))?;
+        if !g.is_admin(&hex(&self.ident.pk)) {
+            bail!("only the owner or an admin can do that");
+        }
+        Ok(g)
+    }
+
+    /// Change a group we run, tell the members, and refresh the chat title.
+    fn edit_group(&mut self, gid: [u8; 16], removed: Vec<[u8; 32]>, f: impl FnOnce(&mut GroupRec)) {
+        let h = hex(&gid);
+        if let Some(g) = self.vault.groups.iter_mut().find(|g| g.gid == h) {
+            f(g);
+        }
+        self.save();
+        self.sync_group(&gid, removed);
+        let k = Key::Group(gid);
+        let i = self.idx_of(&k);
+        self.convos[i].title = self.title(&k);
+        self.dirty = true;
+    }
+
+    fn remove_member(&mut self, gid: [u8; 16], target: [u8; 32], ban: bool) -> Result<()> {
+        let g = self.admin_group()?;
+        let me = hex(&self.ident.pk);
+        let t = hex(&target);
+        if t == me || t == g.owner {
+            bail!("you cannot remove the owner or yourself (use Leave group)");
+        }
+        if g.admins.contains(&t) && g.owner != me {
+            bail!("only the owner can remove an admin");
+        }
+        if !g.members.iter().any(|m| m.pk == t) {
+            bail!("they are not in this group");
+        }
+        self.send_to(target, &Peer::Kicked { gid, ban });
+        let name = self.name_of(&target);
+        self.edit_group(gid, vec![target], |g| {
+            g.members.retain(|m| m.pk != t);
+            g.admins.retain(|a| *a != t);
+            g.muted.retain(|(p, _)| *p != t);
+            if ban && !g.banned.contains(&t) {
+                g.banned.push(t.clone());
+            }
+            // a new key, so the person removed cannot read what is said from now on
+            let nk: [u8; 32] = rand_bytes();
+            g.key = hex(&nk);
+            g.epoch += 1;
+        });
+        self.push(&Key::Group(gid), "", &format!("{name} was {} the group", if ban { "banned from" } else { "removed from" }), true);
+        Ok(())
+    }
+
+    fn view_kind_of(&self, name: &str, size: u64) -> Option<&'static str> {
+        let k = media::view_kind(name)?;
+        (size <= media::view_cap(k)).then_some(k)
+    }
+
+    fn put_file(&mut self, k: &Key, ts: u64, who: &str, file: FileRef) {
+        let i = self.idx_of(k);
+        let unread = i != self.cur;
+        let who = clean(who);
+        let col = col_of(&who);
+        let text = format!("📎 {}", clean(&file.name));
+        let c = &mut self.convos[i];
+        let pos = c.lines.iter().rposition(|m| m.ts <= ts).map_or(0, |p| p + 1);
+        c.lines.insert(pos, Msg { ts: ts.min(now()), who, col, text, sys: false, file: Some(file) });
+        if unread {
+            c.unread += 1;
+        }
+        self.dirty = true;
+    }
+
+    /// Send every scheduled message whose time has come.
+    pub async fn run_sched(&mut self) -> bool {
+        let t = now();
+        let due: Vec<Sched> = self.vault.sched.iter().filter(|s| s.at <= t).cloned().collect();
+        if due.is_empty() {
+            return false;
+        }
+        self.vault.sched.retain(|s| s.at > t);
+        self.save();
+        for s in due {
+            let Some(key) = parse_key(&s.key) else { continue };
+            let Key::Group(gid) = &key else { continue };
+            let muted = self.group(gid).map_or(0, |g| self.mute_until(&g, &hex(&self.ident.pk)));
+            if muted > 0 {
+                self.push(&key, "", "A scheduled message was not sent: you are timed out", true);
+                continue;
+            }
+            match self.out_for(&key) {
+                Ok(out) => match out.emit(Kind::Text(s.text.clone()), true, false).await {
+                    Ok(n) => {
+                        self.mark(n);
+                        self.push(&key, "you", &s.text, false);
+                    }
+                    Err(e) => self.push(&key, "", &format!("A scheduled message failed: {e}"), true),
+                },
+                Err(e) => self.push(&key, "", &format!("A scheduled message failed: {e}"), true),
+            }
+        }
+        true
+    }
+
     // ------------------------------------------------------------ network events
 
     pub async fn on_net(&mut self, e: Ev) {
@@ -587,6 +973,9 @@ impl App {
 
     fn on_up(&mut self, id: u64, peer: [u8; 32], link: Link, inbound: bool) {
         self.dialing.remove(&peer);
+        if self.is_blocked(&peer) {
+            return; // blocked people cannot reach us at all
+        }
         let listed = self.is_listed(&peer);
         if !listed && self.conns.values().filter(|c| !self.is_listed(&c.peer)).count() >= 8 {
             return; // too many strangers at once: drop this link
@@ -616,6 +1005,10 @@ impl App {
         if !listed {
             self.send_profile(peer); // text only: lets them preview us before sending a request
             return;
+        }
+        self.sync_group_to(peer);
+        if !self.is_contact(&peer) && self.state_of(&peer).is_none() {
+            return; // a group member who is not a friend: no private chat is opened for them
         }
         self.push(&Key::Dm(peer), "", &format!("● {name} connected (fingerprint {})", fp(&peer)), true);
         match self.state_of(&peer) {
@@ -663,7 +1056,13 @@ impl App {
     async fn on_peer(&mut self, peer: [u8; 32], p: Peer) {
         let me = self.ident.pk;
         let k = Key::Dm(peer);
-        if !self.trusted(&peer) && !matches!(p, Peer::Req { .. } | Peer::Accept | Peer::Profile(_)) {
+        if self.is_blocked(&peer) {
+            return;
+        }
+        let open = matches!(p, Peer::Req { .. } | Peer::Accept | Peer::Profile(_));
+        let grp = matches!(p, Peer::Sealed { .. } | Peer::GroupSync(_) | Peer::Kicked { .. });
+        // group frames only from group members; everything private only from friends
+        if !(open || (grp && self.trusted(&peer)) || self.is_contact(&peer)) {
             return;
         }
         match p {
@@ -687,8 +1086,17 @@ impl App {
             Peer::Profile(p) => self.on_profile(peer, p),
             Peer::PGet { hash } => self.on_pget(peer, hash),
             Peer::PData { hash, idx, last, data } => self.on_pdata(peer, hash, idx, last, data),
+            Peer::GroupSync(st) => self.on_group_sync(peer, st),
+            Peer::Kicked { gid, ban } => self.on_kicked(peer, gid, ban),
+            Peer::Unfriend => {
+                if self.is_contact(&peer) {
+                    let n = self.name_of(&peer);
+                    self.remove_friend(&peer);
+                    self.sys(&format!("{n} removed you as a friend"));
+                }
+            }
             Peer::Invite(g) => {
-                if !self.vault.contacts.iter().any(|c| c.pk == hex(&peer)) {
+                if self.is_ignored(&peer) || !self.vault.contacts.iter().any(|c| c.pk == hex(&peer)) {
                     return;
                 }
                 self.invites.push((peer, g.clone(), false));
@@ -699,7 +1107,7 @@ impl App {
             }
             Peer::Sealed { gid, blob } => {
                 let Some(g) = self.group(&gid) else { return };
-                if !g.members.iter().any(|m| m.pk == hex(&peer)) {
+                if !g.members.iter().any(|m| m.pk == hex(&peer)) || g.banned.contains(&hex(&peer)) {
                     return;
                 }
                 if self.dup(&blob) {
@@ -758,6 +1166,19 @@ impl App {
     /// One place that understands decrypted, authenticated content.
     async fn handle(&mut self, key: Key, from: [u8; 32], kind: Kind, ts: u64) {
         let who = self.name_of(&from);
+        if matches!(kind, Kind::Text(_) | Kind::Offer(_)) {
+            if self.is_blocked(&from) || self.is_ignored(&from) {
+                return;
+            }
+            // timed-out group members cannot speak (the owner cannot be timed out)
+            if let Key::Group(gid) = &key {
+                if let Some(g) = self.group(gid) {
+                    if g.owner != hex(&from) && self.mute_until(&g, &hex(&from)) > 0 {
+                        return;
+                    }
+                }
+            }
+        }
         match kind {
             Kind::Text(t) => {
                 if t.chars().count() <= MAX_TEXT {
@@ -770,13 +1191,18 @@ impl App {
                 }
                 let nm = safe_name(&o.name);
                 let line_size = human(o.size);
+                let viewable = self.view_kind_of(&nm, o.size).is_some();
                 self.incoming.push(In { from, key: key.clone(), offer: o, st: InSt::Offered });
                 let n = self.incoming.len();
-                self.push(&key, "", &format!("📎 {who} offers “{nm}” ({line_size}) — /get {n}"), true);
+                // pictures, videos and audio from friends open by themselves (can be turned off)
+                let auto = viewable && !self.vault.no_auto_media && (matches!(key, Key::Group(_)) || self.is_contact(&from));
+                if !(auto && self.cmd_get_q(n, true).await.is_ok()) {
+                    self.push(&key, "", &format!("📎 {who} offers “{nm}” ({line_size}) — /get {n}"), true);
+                }
             }
             Kind::Get { fid, to } => {
                 if to == self.ident.pk && from != self.ident.pk {
-                    self.start_stream(&key, fid, &who);
+                    self.start_stream(&key, fid, &who, from);
                 }
             }
             Kind::Chunk(c) => self.on_chunk(&key, from, c),
@@ -784,12 +1210,31 @@ impl App {
                 let Key::Group(gid) = &key else { return };
                 let h = hex(gid);
                 if let Some(g) = self.vault.groups.iter_mut().find(|g| g.gid == h) {
-                    if !g.members.iter().any(|m| m.pk == hex(&pk)) {
+                    if !g.members.iter().any(|m| m.pk == hex(&pk)) && !g.banned.contains(&hex(&pk)) {
                         g.members.push(Member { pk: hex(&pk), addr: addr.filter(|a| a.len() < 200) });
                         self.save();
                         let n = self.name_of(&pk);
                         self.push(&key, "", &format!("+ {n} joined the group"), true);
                     }
+                }
+            }
+            Kind::Leave => {
+                let Key::Group(gid) = &key else { return };
+                let (h, fh) = (hex(gid), hex(&from));
+                let mut left = false;
+                if let Some(g) = self.vault.groups.iter_mut().find(|g| g.gid == h) {
+                    if g.owner == fh {
+                        return; // the owner hands the group over before leaving
+                    }
+                    let n = g.members.len();
+                    g.members.retain(|m| m.pk != fh);
+                    g.admins.retain(|a| *a != fh);
+                    g.muted.retain(|(p, _)| *p != fh);
+                    left = g.members.len() != n;
+                }
+                if left {
+                    self.save();
+                    self.push(&key, "", &format!("{who} left the group"), true);
                 }
             }
         }
@@ -811,8 +1256,18 @@ impl App {
                 continue;
             }
             let cut = t.saturating_sub(ttl as u64);
+            let (dl, sent) = (self.dir.join("downloads"), self.dir.join("sent"));
             let c = &mut self.convos[i];
             let n = c.lines.len();
+            for m in c.lines.iter().filter(|m| m.ts < cut) {
+                // expired pictures and clips go too, but only copies Hush made itself
+                if let Some(f) = &m.file {
+                    let p = std::path::Path::new(&f.path);
+                    if p.starts_with(&dl) || p.starts_with(&sent) {
+                        let _ = std::fs::remove_file(p);
+                    }
+                }
+            }
             c.lines.retain(|m| m.ts >= cut);
             changed |= c.lines.len() != n;
         }
@@ -1008,7 +1463,7 @@ impl App {
         use serde_json::json;
         let Some(p) = p else { return serde_json::Value::Null };
         let h = |m: &Option<MediaRef>| m.as_ref().filter(|r| self.media_path(&r.hash).exists()).map(|r| hex(&r.hash));
-        json!({"name":p.name,"bio":p.bio,"color":p.color,"font":p.font,"fx":p.fx,"av":h(&p.av),"bn":h(&p.bn),"ef":h(&p.ef),"wp":h(&p.wp),"dc":h(&p.dc),"deco":p.deco,"c2":p.c2,"ptheme":p.ptheme,"card":p.card})
+        json!({"name":p.name,"bio":p.bio,"color":p.color,"font":p.font,"fx":p.fx,"av":h(&p.av),"bn":h(&p.bn),"ef":h(&p.ef),"wp":h(&p.wp),"deco":p.deco,"c2":p.c2,"ptheme":p.ptheme,"card":p.card})
     }
 
     /// Friends get everything; anyone else only the text part (so a stranger can preview you).
@@ -1044,7 +1499,6 @@ impl App {
             (&p.bn, media::MAX_BANNER, false),
             (&p.ef, media::MAX_EFFECT, true),
             (&p.wp, media::MAX_WALLPAPER, false),
-            (&p.dc, media::MAX_DECO, false),
         ];
         let mut asks = vec![];
         for (m, cap, video) in slots {
@@ -1117,14 +1571,22 @@ impl App {
 
     // ------------------------------------------------------------ files (EFSSS)
 
-    fn start_stream(&mut self, key: &Key, fid: [u8; 16], who: &str) {
+    fn start_stream(&mut self, key: &Key, fid: [u8; 16], who: &str, to: [u8; 32]) {
         let Some(o) = self.outgoing.get(&fid) else { return };
-        if &o.key != key || self.streaming.contains(&fid) {
+        if &o.key != key || self.streaming.get(&fid).copied().unwrap_or(0) >= 6 {
             return;
         }
-        let Ok(out) = self.out_for(key) else { return };
+        let Ok(mut out) = self.out_for(key) else { return };
+        // in a mesh group only the member who asked needs the data
+        if let Key::Group(gid) = key {
+            if self.group(gid).map_or(false, |g| g.star_host.is_none()) {
+                if let Some(id) = self.by_peer.get(&to) {
+                    out.links = vec![self.conns[id].link.clone()];
+                }
+            }
+        }
         let path = o.path.clone();
-        self.streaming.insert(fid);
+        *self.streaming.entry(fid).or_insert(0) += 1;
         self.push(key, "", &format!("↑ sending to {who}…"), true);
         let tx = self.loc.clone();
         tokio::spawn(async move {
@@ -1146,7 +1608,10 @@ impl App {
                 if c.idx < *next {
                     return; // duplicate from a repeated request
                 }
-                if c.idx != *next || *got + c.data.len() as u64 > size || c.data.len() > CHUNK {
+                if c.idx > *next {
+                    return; // a part of someone else's copy of the same file: wait for ours
+                }
+                if *got + c.data.len() as u64 > size || c.data.len() > CHUNK {
                     done = Some(Err("out-of-order or oversized data".into()));
                 } else if let Err(e) = file.write_all(&c.data) {
                     done = Some(Err(e.to_string()));
@@ -1178,7 +1643,17 @@ impl App {
                         match std::fs::rename(&tmp, &dest) {
                             Ok(()) => {
                                 self.incoming[i].st = InSt::Done;
-                                self.push(key, "", &format!("✔ saved {}", dest.display()), true);
+                                let size = self.incoming[i].offer.size;
+                                let from = self.incoming[i].from;
+                                let kind = media::view_kind(&name).filter(|k| media::view_ok(k, &read_head(&dest)));
+                                match kind {
+                                    Some(k) => {
+                                        let who = self.name_of(&from);
+                                        let f = FileRef { path: dest.display().to_string(), name: name.clone(), kind: k.into(), size };
+                                        self.put_file(key, now(), &who, f);
+                                    }
+                                    None => self.push(key, "", &format!("✔ saved {}", dest.display()), true),
+                                }
                             }
                             Err(e) => self.push(key, "", &format!("✖ could not save: {e}"), true),
                         }
@@ -1193,6 +1668,10 @@ impl App {
     }
 
     async fn cmd_get(&mut self, n: usize) -> Result<()> {
+        self.cmd_get_q(n, false).await
+    }
+
+    async fn cmd_get_q(&mut self, n: usize, quiet: bool) -> Result<()> {
         let f = self.incoming.get_mut(n.wrapping_sub(1)).ok_or_else(|| anyhow!("no such file"))?;
         if !matches!(f.st, InSt::Offered | InSt::Failed) {
             bail!("already handled");
@@ -1205,7 +1684,9 @@ impl App {
         let (key, from, fid) = (f.key.clone(), f.from, f.offer.fid);
         let out = self.out_for(&key)?;
         out.emit(Kind::Get { fid, to: from }, false, false).await?;
-        self.note("requested — receiving…");
+        if !quiet {
+            self.note("requested — receiving…");
+        }
         Ok(())
     }
 
@@ -1265,7 +1746,6 @@ impl App {
                         "bn" => p.bn = Some(r),
                         "ef" => p.ef = Some(r),
                         "wp" => p.wp = Some(r),
-                        "dc" => p.dc = Some(r),
                         _ => return,
                     }
                     self.save();
@@ -1274,7 +1754,12 @@ impl App {
                 }
             },
             Local::Sent { fid, err } => {
-                self.streaming.remove(&fid);
+                if let Some(n) = self.streaming.get_mut(&fid) {
+                    *n = n.saturating_sub(1);
+                    if *n == 0 {
+                        self.streaming.remove(&fid);
+                    }
+                }
                 if let Some(o) = self.outgoing.get(&fid) {
                     let k = o.key.clone();
                     match err {
@@ -1290,9 +1775,17 @@ impl App {
                     Ok(out) => match out.emit(Kind::Offer(offer), true, false).await {
                         Ok(n) => {
                             self.mark(n);
-                            self.outgoing.insert(fid, OutFile { path, key: key.clone() });
-                            let m = format!("📎 offered “{name}” ({}) — waiting for them to accept it", human(size));
-                            self.push(&key, "", &m, true);
+                            self.outgoing.insert(fid, OutFile { path: path.clone(), key: key.clone() });
+                            match self.view_kind_of(&name, size) {
+                                Some(k) => {
+                                    let f = FileRef { path: path.display().to_string(), name: name.clone(), kind: k.into(), size };
+                                    self.put_file(&key, now(), "you", f);
+                                }
+                                None => {
+                                    let m = format!("📎 offered “{name}” ({}) — waiting for them to accept it", human(size));
+                                    self.push(&key, "", &m, true);
+                                }
+                            }
                         }
                         Err(e) => self.note(&format!("error: {e}")),
                     },
@@ -1369,6 +1862,13 @@ impl App {
             self.note("Open a chat first.");
             return;
         };
+        if let Key::Group(gid) = &key {
+            let until = self.group(gid).map_or(0, |g| self.mute_until(&g, &hex(&self.ident.pk)));
+            if until > 0 {
+                self.note("You are timed out in this group for now.");
+                return;
+            }
+        }
         match self.out_for(&key) {
             Ok(out) => match out.emit(Kind::Text(text.clone()), true, false).await {
                 Ok(n) => {
@@ -1441,6 +1941,9 @@ impl App {
                 if pk == self.ident.pk {
                     bail!("that's you");
                 }
+                if self.is_blocked(&pk) {
+                    bail!("you blocked this person: unblock them first");
+                }
                 if self.vault.contacts.iter().any(|c| c.name.eq_ignore_ascii_case(name) || c.pk == hex(&pk)) {
                     bail!("contact already exists");
                 }
@@ -1475,6 +1978,8 @@ impl App {
                         key: hex(&key),
                         star_host: star.then(|| hex(&self.ident.pk)),
                         members: vec![Member { pk: hex(&self.ident.pk), addr: self.my_addr.clone() }],
+                        owner: hex(&self.ident.pk),
+                        ..Default::default()
                     });
                     self.save();
                     let i = self.idx_of(&Key::Group(gid));
@@ -1491,6 +1996,12 @@ impl App {
                     let name = a.get(2).ok_or_else(|| anyhow!("usage: /group invite <contact>"))?;
                     let pk = self.contact_pk(name).ok_or_else(|| anyhow!("no such contact"))?;
                     let g = self.group(&gid).ok_or_else(|| anyhow!("unknown group"))?;
+                    if g.banned.contains(&hex(&pk)) {
+                        bail!("they are banned from this group");
+                    }
+                    if !g.owner.is_empty() && !g.is_admin(&hex(&self.ident.pk)) {
+                        bail!("only the owner or an admin can invite");
+                    }
                     let caddr = self.addr_of(&pk);
                     let linkid = *self.by_peer.get(&pk).ok_or_else(|| anyhow!("connect to them first"))?;
                     // tell existing members first so they will accept the newcomer
@@ -1509,6 +2020,7 @@ impl App {
                         key: unhex32(&g.key)?,
                         star_host: g.star_host.as_deref().and_then(|h| unhex32(h).ok()),
                         members: g.members.iter().filter_map(|m| unhex32(&m.pk).ok().map(|p| (p, m.addr.clone()))).collect(),
+                        owner: unhex32(&g.owner).ok(),
                     };
                     self.conns[&linkid].link.try_send(enc(&Peer::Invite(inv))?);
                     self.note(&format!("invite sent to {name}"));
@@ -1540,6 +2052,8 @@ impl App {
                     key: hex(&inv.key),
                     star_host: inv.star_host.map(|h| hex(&h)),
                     members,
+                    owner: inv.owner.map(|o| hex(&o)).unwrap_or_default(),
+                    ..Default::default()
                 });
                 self.save();
                 let i = self.idx_of(&Key::Group(inv.gid));
@@ -1612,8 +2126,38 @@ impl App {
                 }
                 let name = safe_name(&pb.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default());
                 let tx = self.loc.clone();
-                self.note("hashing file…");
+                let sent_dir = self.dir.join("sent");
+                let vk = self.view_kind_of(&name, md.len());
+                self.note("preparing file…");
                 tokio::task::spawn_blocking(move || {
+                    let (mut pb, mut size) = (pb, md.len());
+                    // pictures, videos and audio are copied (pictures also cleaned of location and camera
+                    // details) so they stay viewable in the chat even if the original moves
+                    if let Some(k) = vk {
+                        let r = (|| -> std::result::Result<(PathBuf, u64), String> {
+                            std::fs::create_dir_all(&sent_dir).map_err(|e| e.to_string())?;
+                            let dest = unique(&sent_dir, &name);
+                            if k == "image" {
+                                let buf = std::fs::read(&pb).map_err(|e| e.to_string())?;
+                                let clean = media::prepare_chat_image(buf).map_err(|e| format!("this picture could not be cleaned of private details ({e})"))?;
+                                std::fs::write(&dest, &clean).map_err(|e| e.to_string())?;
+                                Ok((dest, clean.len() as u64))
+                            } else {
+                                std::fs::copy(&pb, &dest).map_err(|e| e.to_string())?;
+                                Ok((dest, size))
+                            }
+                        })();
+                        match r {
+                            Ok((d, s)) => {
+                                pb = d;
+                                size = s;
+                            }
+                            Err(e) => {
+                                let _ = tx.send(Local::Err(e));
+                                return;
+                            }
+                        }
+                    }
                     let r = (|| -> Result<[u8; 32]> {
                         let mut f = std::fs::File::open(&pb)?;
                         let mut h = Blake2s256::new();
@@ -1628,7 +2172,7 @@ impl App {
                         Ok(h.finalize().into())
                     })();
                     let _ = tx.send(match r {
-                        Ok(hash) => Local::Offer { key, path: pb, name, size: md.len(), hash },
+                        Ok(hash) => Local::Offer { key, path: pb, name, size, hash },
                         Err(e) => Local::Err(e.to_string()),
                     });
                 });
@@ -1712,6 +2256,186 @@ impl App {
                 self.prune();
                 self.note(&if secs == 0 { "messages are kept".to_string() } else { format!("messages in this chat now delete after {secs} s") });
             }
+            "block" | "unblock" | "ignore" | "unignore" | "unfriend" => {
+                let pk = unhex32(a.get(1).ok_or_else(|| anyhow!("who?"))?)?;
+                let h = hex(&pk);
+                match *cmd {
+                    "block" => {
+                        self.block(pk);
+                        self.sys(&format!("blocked {}", fp(&pk)));
+                    }
+                    "unblock" => {
+                        self.vault.blocked.retain(|b| *b != h);
+                        self.save();
+                    }
+                    "ignore" => {
+                        if pk == self.ident.pk {
+                            bail!("that's you");
+                        }
+                        if !self.vault.ignored.contains(&h) {
+                            self.vault.ignored.push(h);
+                        }
+                        self.save();
+                    }
+                    "unignore" => {
+                        self.vault.ignored.retain(|b| *b != h);
+                        self.save();
+                    }
+                    _ => {
+                        if !self.is_contact(&pk) {
+                            bail!("you are not friends");
+                        }
+                        let n = self.name_of(&pk);
+                        self.send_to(pk, &Peer::Unfriend);
+                        self.remove_friend(&pk);
+                        self.sys(&format!("{n} is no longer your friend"));
+                    }
+                }
+            }
+            "gleave" => {
+                let key = self.convos[self.cur].key.clone();
+                let Some(Key::Group(gid)) = key.clone() else { bail!("open a group chat first") };
+                let g = self.group(&gid).ok_or_else(|| anyhow!("unknown group"))?;
+                let me = hex(&self.ident.pk);
+                if g.owner == me && g.members.iter().any(|m| m.pk != me) {
+                    bail!("give the group to someone else before you leave");
+                }
+                if let Ok(out) = self.out_for(&Key::Group(gid)) {
+                    let _ = out.emit(Kind::Leave, false, false).await;
+                }
+                let ks = key_str(&Key::Group(gid));
+                self.vault.groups.retain(|x| x.gid != g.gid);
+                self.vault.sched.retain(|s| s.key != ks);
+                self.vault.ttl.remove(&ks);
+                self.remove_convo(&Key::Group(gid));
+                self.save();
+                self.sys(&format!("You left “{}”", g.name));
+            }
+            "gset" => {
+                let g = self.admin_group()?;
+                let gid = unhex(&g.gid).ok().and_then(|v| <[u8; 16]>::try_from(v).ok()).ok_or_else(|| anyhow!("bad group"))?;
+                let val = rest_after(line, 2);
+                match a.get(1).copied() {
+                    Some("name") => {
+                        let v: String = clean(&val).chars().take(MAX_NAME).collect();
+                        if v.is_empty() {
+                            bail!("the group needs a name");
+                        }
+                        self.edit_group(gid, vec![], |g| g.name = v);
+                    }
+                    Some("about") => {
+                        let v: String = clean(&val).chars().take(MAX_BIO).collect();
+                        self.edit_group(gid, vec![], |g| g.about = v);
+                    }
+                    Some("color") => {
+                        let n: u32 = val.parse()?;
+                        self.edit_group(gid, vec![], |g| g.color = if n == 0 { 0 } else { n | 0xFF00_0000 });
+                    }
+                    Some("icon") => {
+                        let n: u8 = val.parse()?;
+                        if n > 63 {
+                            bail!("no such icon");
+                        }
+                        self.edit_group(gid, vec![], |g| g.icon = n);
+                    }
+                    _ => bail!("usage: /gset name|about|color|icon <value>"),
+                }
+            }
+            "gkick" | "gban" => {
+                let Some(Key::Group(gid)) = self.convos[self.cur].key.clone() else { bail!("open a group chat first") };
+                let pk = unhex32(a.get(1).ok_or_else(|| anyhow!("who?"))?)?;
+                self.remove_member(gid, pk, *cmd == "gban")?;
+            }
+            "gunban" => {
+                let g = self.admin_group()?;
+                let gid = unhex(&g.gid).ok().and_then(|v| <[u8; 16]>::try_from(v).ok()).ok_or_else(|| anyhow!("bad group"))?;
+                let t = hex(&unhex32(a.get(1).ok_or_else(|| anyhow!("who?"))?)?);
+                self.edit_group(gid, vec![], |g| g.banned.retain(|b| *b != t));
+            }
+            "gtimeout" => {
+                let g = self.admin_group()?;
+                let gid = unhex(&g.gid).ok().and_then(|v| <[u8; 16]>::try_from(v).ok()).ok_or_else(|| anyhow!("bad group"))?;
+                let t = hex(&unhex32(a.get(1).ok_or_else(|| anyhow!("who?"))?)?);
+                let mins: u64 = a.get(2).ok_or_else(|| anyhow!("how many minutes?"))?.parse()?;
+                let me = hex(&self.ident.pk);
+                if t == me || t == g.owner {
+                    bail!("you cannot time out the owner or yourself");
+                }
+                if g.admins.contains(&t) && g.owner != me {
+                    bail!("only the owner can time out an admin");
+                }
+                if !g.members.iter().any(|m| m.pk == t) {
+                    bail!("they are not in this group");
+                }
+                let until = if mins == 0 { 0 } else { now() + mins.min(60 * 24 * 28) * 60 };
+                self.edit_group(gid, vec![], |g| {
+                    g.muted.retain(|(p, _)| *p != t);
+                    if until > 0 {
+                        g.muted.push((t.clone(), until));
+                    }
+                });
+            }
+            "gadmin" | "gowner" | "gshots" => {
+                let g = self.admin_group()?;
+                let me = hex(&self.ident.pk);
+                if g.owner != me {
+                    bail!("only the owner can do that");
+                }
+                let gid = unhex(&g.gid).ok().and_then(|v| <[u8; 16]>::try_from(v).ok()).ok_or_else(|| anyhow!("bad group"))?;
+                if *cmd == "gshots" {
+                    let on = a.get(1) == Some(&"on");
+                    self.edit_group(gid, vec![], |g| g.shots = on);
+                    return Ok(());
+                }
+                let t = hex(&unhex32(a.get(1).ok_or_else(|| anyhow!("who?"))?)?);
+                if t == me || !g.members.iter().any(|m| m.pk == t) {
+                    bail!("pick another member of this group");
+                }
+                if *cmd == "gadmin" {
+                    let on = a.get(2) != Some(&"off");
+                    self.edit_group(gid, vec![], |g| {
+                        g.admins.retain(|x| *x != t);
+                        if on {
+                            g.admins.push(t.clone());
+                        }
+                    });
+                } else {
+                    self.edit_group(gid, vec![], |g| {
+                        g.admins.retain(|x| *x != t);
+                        if !g.admins.contains(&me) {
+                            g.admins.push(me.clone());
+                        }
+                        g.owner = t.clone();
+                    });
+                }
+            }
+            "schedule" => {
+                let key = self.convos[self.cur].key.clone();
+                let Some(Key::Group(gid)) = key.clone() else { bail!("scheduling works in group chats") };
+                let at: u64 = a.get(1).ok_or_else(|| anyhow!("when?"))?.parse()?;
+                let text: String = clean(&rest_after(line, 2)).chars().take(MAX_TEXT).collect();
+                if text.is_empty() {
+                    bail!("write a message to schedule");
+                }
+                if at > now() + 365 * 86400 {
+                    bail!("pick a time within a year");
+                }
+                if self.vault.sched.len() >= 100 {
+                    bail!("too many scheduled messages");
+                }
+                let id = u64::from_be_bytes(rand_bytes::<8>()) >> 11; // fits a JSON number exactly
+                self.vault.sched.push(Sched { id, key: key_str(&Key::Group(gid)), text, at: at.max(now()) });
+                self.save();
+            }
+            "unschedule" => {
+                let id: u64 = a.get(1).ok_or_else(|| anyhow!("which one?"))?.parse()?;
+                self.vault.sched.retain(|s| s.id != id);
+                self.save();
+            }
+            "automedia" => {
+                self.vault.no_auto_media = a.get(1) == Some(&"off");
+                self.save();
+            }
             "pset" => {
                 let j = line[1..].trim_start()[4..].trim();
                 let v: serde_json::Value = serde_json::from_str(j)?;
@@ -1755,11 +2479,10 @@ impl App {
                     "bn" => (media::MAX_BANNER, false),
                     "ef" => (media::MAX_EFFECT, true),
                     "wp" => (media::MAX_WALLPAPER, false),
-                    "dc" => (media::MAX_DECO, false),
-                    _ => bail!("usage: /pmedia av|bn|ef|wp|dc <path|->"),
+                    _ => bail!("usage: /pmedia av|bn|ef|wp <path|->"),
                 };
                 if path.is_empty() {
-                    bail!("usage: /pmedia av|bn|ef|wp|dc <path|->");
+                    bail!("usage: /pmedia av|bn|ef|wp <path|->");
                 }
                 if path == "-" {
                     let p = &mut self.vault.profile;
@@ -1767,7 +2490,6 @@ impl App {
                         "av" => p.av = None,
                         "bn" => p.bn = None,
                         "wp" => p.wp = None,
-                        "dc" => p.dc = None,
                         _ => p.ef = None,
                     }
                     self.save();
@@ -1777,7 +2499,6 @@ impl App {
                 }
                 let tx = self.loc.clone();
                 let slot = slot.to_string();
-                let is_deco = slot == "dc";
                 self.media_err.clear();
                 tokio::task::spawn_blocking(move || {
                     let r = (|| -> std::result::Result<Vec<u8>, String> {
@@ -1785,9 +2506,6 @@ impl App {
                         let mut f = std::fs::File::open(&path).map_err(|e| e.to_string())?;
                         let mut buf = Vec::new();
                         Read::take(&mut f, cap as u64 + 1).read_to_end(&mut buf).map_err(|e| e.to_string())?;
-                        if is_deco && !media::may_be_transparent(&buf) {
-                            return Err("A decoration needs a transparent background (PNG, GIF or WebP with a see-through middle). Otherwise it would cover your picture.".to_string());
-                        }
                         media::prepare(buf, video, cap).map_err(|e| e.to_string())
                     })();
                     let _ = tx.send(Local::ProfMedia { slot, res: r });
@@ -1823,6 +2541,25 @@ impl App {
         }
         Ok(())
     }
+}
+
+/// The first megabyte of a file (enough to recognise what it is).
+fn read_head(p: &std::path::Path) -> Vec<u8> {
+    use std::io::Read;
+    let mut b = Vec::new();
+    if let Ok(f) = std::fs::File::open(p) {
+        let _ = f.take(1 << 20).read_to_end(&mut b);
+    }
+    b
+}
+
+/// Everything after the first `n` words of a command line (which starts with `/`).
+fn rest_after(line: &str, n: usize) -> String {
+    let mut s = line[1..].trim_start();
+    for _ in 0..n {
+        s = s.trim_start().split_once(char::is_whitespace).map(|x| x.1).unwrap_or("");
+    }
+    s.trim().to_string()
 }
 
 fn unique(dir: &std::path::Path, name: &str) -> PathBuf {

@@ -1,7 +1,7 @@
 name: hush
 description: Hush — serverless end-to-end encrypted messenger.
 publish_to: none
-version: 0.5.8+1
+version: 0.6.0+1
 
 environment:
   sdk: ">=3.4.0 <4.0.0"
@@ -35,6 +35,7 @@ flutter:
   assets:
     - assets/logo.png
     - assets/sun.png
+    - assets/icons/
   fonts:
     - family: Poppins
       fonts:
@@ -53,6 +54,48 @@ flutter:
     - family: ComicRelief
       fonts:
         - asset: assets/fonts/ComicRelief-Regular.ttf
+    - family: ArchivoBlack
+      fonts:
+        - asset: assets/fonts/ArchivoBlack-Regular.ttf
+    - family: Bitter
+      fonts:
+        - asset: assets/fonts/Bitter.ttf
+    - family: Cardo
+      fonts:
+        - asset: assets/fonts/Cardo-Regular.ttf
+    - family: CrimsonText
+      fonts:
+        - asset: assets/fonts/CrimsonText-Regular.ttf
+    - family: DMSans
+      fonts:
+        - asset: assets/fonts/DMSans.ttf
+    - family: FiraSans
+      fonts:
+        - asset: assets/fonts/FiraSans-Regular.ttf
+    - family: Gelasio
+      fonts:
+        - asset: assets/fonts/Gelasio.ttf
+    - family: Montserrat
+      fonts:
+        - asset: assets/fonts/Montserrat.ttf
+    - family: OpenSans
+      fonts:
+        - asset: assets/fonts/OpenSans.ttf
+    - family: TeXGyreChorus
+      fonts:
+        - asset: assets/fonts/TeXGyreChorus.otf
+    - family: TeXGyreBonum
+      fonts:
+        - asset: assets/fonts/TeXGyreBonum.otf
+    - family: TeXGyreAdventor
+      fonts:
+        - asset: assets/fonts/TeXGyreAdventor.otf
+    - family: TeXGyreSchola
+      fonts:
+        - asset: assets/fonts/TeXGyreSchola.otf
+    - family: TeXGyreCursor
+      fonts:
+        - asset: assets/fonts/TeXGyreCursor.otf
 
 flutter_launcher_icons:
   image_path: assets/logo.png

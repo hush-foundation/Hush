@@ -10,7 +10,7 @@
 
 <p align="center">
   <a href="https://github.com/Sub-2-Sabz/Hush/actions/workflows/build.yml"><img src="https://github.com/Sub-2-Sabz/Hush/actions/workflows/build.yml/badge.svg" alt="build"></a>
-  <img src="https://img.shields.io/badge/status-beta%200.5.8-F2B345" alt="beta 0.5.8">
+  <img src="https://img.shields.io/badge/status-beta%200.6.0-F2B345" alt="beta 0.6.0">
   <img src="https://img.shields.io/badge/platforms-Android%20%C2%B7%20Windows%20%C2%B7%20Linux-444" alt="platforms">
   <img src="https://img.shields.io/badge/license-GPLv3-444" alt="GPLv3">
 </p>
@@ -21,12 +21,14 @@
 
 Hush is a messenger for Android, Windows and Linux that needs no account, no phone number and no server. Your identity is a key pair made on your device. Friends find each other by swapping invites, and every message travels directly between devices over Tor, so nobody in the middle sees who talks to whom from a central place.
 
-- **Direct messages, groups and channels.** Groups run peer to peer (mesh) or through one member as a hub (star). Channels use a relay you host yourself, if you want one.
+- **Direct messages, groups and channels.** Groups run peer to peer (mesh) or through one member as a hub (star), with an owner, admins, a group profile, kick, ban and timeout, scheduled messages and an optional screenshot blocker. Channels use a relay you host yourself, if you want one. Communities (servers with channels and roles) are planned for 0.7.
+- **People controls.** Unfriend, block or ignore anyone, and leave any group.
+- **Media right in the chat.** Pictures, videos and sounds from friends and group members open in the chat without an accept step. They are checked first, and the location data in pictures you send is removed.
 - **Friends, not strangers.** Paste an invite, preview the person's profile, then send a friend request. Until they accept, nothing but the request itself can reach them or you.
-- **Profiles that feel like yours.** Animated or still picture and banner, a looping video effect, a profile wallpaper, animated avatar decorations (nine built in, or upload your own), two-colour profile themes, three card styles, fonts and name effects. Shared only with friends.
+- **Profiles that feel like yours.** Animated or still picture and banner, a video effect that plays once over your whole profile and fades out, a profile wallpaper, 28 animated avatar decorations, two-colour profile themes, three card styles, 20 fonts and 13 name effects. Shared only with friends.
 - **Your data stays on your device.** Chat history is stored encrypted, with per-chat auto-delete (1 hour, 1 day, 7 days or 30 days).
 - **App lock, backup and restore.** Lock Hush with its own password, and move to a new device from an encrypted backup file.
-- **Looks good, runs light.** Material 3 with twelve themes, including frosted glass and liquid glass in dark and light, all in one Themes panel. Soft glows, and a layout that adapts from phone to desktop. Type `/` in a chat for quick actions.
+- **Looks good, runs light.** Material 3 with twelve themes, including frosted glass and liquid glass in dark and light, plus a builder for your own. App and chat wallpapers, text size, bubble shape and colour, and alternate app icons on Android. Soft glows, and a layout that adapts from phone to desktop. Type `/` in a chat for quick actions.
 - **Stays current.** Each time you open Hush it asks the repository for a newer version, through Tor, and shows a pop-up with the release notes. A changelog lives in Settings.
 
 ## Download
@@ -60,7 +62,7 @@ Email and password always work. You can add a key file, a PIN, a duress PIN that
 
 ### Backup and restore
 
-A backup is one file (`.hbk`) holding your encrypted vault, history and profile pictures. It is already encrypted with your vault key, so it is useless without your email and password (and key file, if you use one). On a new or reinstalled device, tap **Restore from a backup** on the first screen, pick the file, then sign in with the same credentials. Your PIN, fingerprint and app lock are set up again on the new device. On Windows and Linux Hush also keeps a copy in `Documents/Hush`. Friends learn your new address the next time you connect.
+A backup is one file (`.hbk`) holding your encrypted vault, history and profile pictures. It is already encrypted with your vault key, so it is useless without your email and password (and key file, if you use one). On a new or reinstalled device, tap **Restore from a backup** on the first screen, pick the file, then sign in with the same credentials. Your PIN, fingerprint and app lock are set up again on the new device. Hush also keeps an encrypted copy up to date by itself, refreshed every 30 seconds when something changed: in `Documents/Hush` on Windows and Linux, and in `Downloads/Hush` on Android. You can turn this off in Settings. Friends learn your new address the next time you connect.
 
 ### Quick actions
 
@@ -92,7 +94,9 @@ Hush looks at this repository's latest release every time it opens (over Tor, un
 - **Not audited.** "Very hard to break" is a goal, not a proof.
 - **Both of you must be online.** There is no server to hold messages, so a first connection needs both devices open with Tor ready (the home card says "You are reachable"). The first start can take a few minutes while your onion address is published. If Tor will not start, the card shows why and a Try again button; the details are in `tor/tor.log` in the app's data folder.
 - **Tor onion hosting in Arti is experimental.** It lacks some denial-of-service and guard protections that classic Tor has.
-- **Group and channel keys are shared and static.** There is no per-message forward secrecy, and removing a member needs a new group or passcode. Direct chats have forward secrecy per connection.
+- **Group and channel keys are shared.** There is no per-message forward secrecy. Kicking or banning someone from a group changes the group key, so they cannot read what is said afterwards. Channel passcodes stay static. Direct chats have forward secrecy per connection.
+- **Group moderation is cooperative.** Timeouts, bans and the screenshot blocker are enforced by every member's app. A modified app can ignore them, and nothing can stop a photo of the screen. The screenshot blocker works on Android and Windows only; Linux has no way to do it. Groups made before 0.6 have no owner and no moderation tools.
+- **Pictures from others are decoded by the system.** Hush checks their type and size first, but image and video decoders have had bugs. Turn off "Show pictures, videos and sounds right away" in Settings if you want to choose each one.
 - **Metadata.** A star hub or a relay you use sees who talks, when and how much, but not the content.
 - **Both sides must be online** for a first connection. There is no store-and-forward server by design.
 - **A phone that kills background apps** will drop your connections. Hush keeps a notification running on Android and asks for a battery exemption to help.
@@ -142,6 +146,7 @@ In the app, send `/server add home <relayID@host:7447>` and then `/join home gen
 
 ## Roadmap
 
+- Communities: your own server with channels, categories, roles, forum channels and join questions (0.7)
 - Install updates inside the app (today it opens the download)
 - Message notifications
 - QR scanning for invites

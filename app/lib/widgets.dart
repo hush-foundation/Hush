@@ -3,6 +3,7 @@ import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/material.dart';
 
+import 'account.dart';
 import 'theme.dart';
 
 /// Soft coloured halo. Use as `boxShadow`.
@@ -31,7 +32,9 @@ class _RevealState extends State<Reveal> with SingleTickerProviderStateMixin {
   }
 
   @override
-  Widget build(BuildContext context) => FadeTransition(
+  Widget build(BuildContext context) => Account.reduceMotion
+      ? widget.child
+      : FadeTransition(
         opacity: _a,
         child: AnimatedBuilder(
           animation: _a,

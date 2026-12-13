@@ -52,7 +52,11 @@ extension ProfStyle on Prof {
 // ------------------------------------------------------------------ avatar decorations
 
 /// Names of the built-in decorations. Index = what is sent to friends. Never reorder, only append.
-const pDecos = ['None', 'Gold ring', 'Neon pulse', 'Rainbow', 'Halo', 'Crown', 'Cat ears', 'Sparkles', 'Orbit', 'Aurora'];
+const pDecos = [
+  'None', 'Gold ring', 'Neon pulse', 'Rainbow', 'Halo', 'Crown', 'Cat ears', 'Sparkles', 'Orbit', 'Aurora', //
+  'Fire', 'Frost', 'Hearts', 'Lightning', 'Radar', 'Ripples', 'Sakura', 'Twinkle', 'Devil horns', 'Bunny ears', //
+  'Laurel', 'Glitch', 'Vortex', 'Bubbles', 'Snowfall', 'Fireflies', 'Eclipse', 'Diamond spin', 'Heartbeat',
+];
 
 class _DecoPainter extends CustomPainter {
   _DecoPainter(this.id, this.t, this.a, this.b);
@@ -152,6 +156,265 @@ class _DecoPainter extends CustomPainter {
           canvas.drawCircle(c, r * 1.1, ring);
           canvas.restore();
         }
+      default:
+        _more(canvas, size, c, r);
+    }
+  }
+
+  /// Steady pseudo-random number in 0..1 for slot [i] (so shapes do not jump between frames).
+  static double _rnd(int i, [int salt = 0]) {
+    final v = sin((i + 1) * 12.9898 + salt * 78.233) * 43758.5453;
+    return v - v.floor();
+  }
+
+  Path _heart(Offset p, double s) => Path()
+    ..moveTo(p.dx, p.dy + s * .9)
+    ..cubicTo(p.dx - s * 1.6, p.dy - s * .2, p.dx - s * .7, p.dy - s * 1.3, p.dx, p.dy - s * .5)
+    ..cubicTo(p.dx + s * .7, p.dy - s * 1.3, p.dx + s * 1.6, p.dy - s * .2, p.dx, p.dy + s * .9)
+    ..close();
+
+  void _more(Canvas canvas, Size size, Offset c, double r) {
+    final stroke = Paint()..style = PaintingStyle.stroke;
+    final tau = 2 * pi;
+    switch (id) {
+      case 10: // fire
+        for (var i = 0; i < 28; i++) {
+          final ang = tau * i / 28;
+          final fl = .5 + .5 * sin(tau * (t * 2 + _rnd(i)));
+          final len = r * (.14 + .3 * fl);
+          final w = tau / 28 * .5;
+          final p0 = c + Offset(cos(ang - w), sin(ang - w)) * r * 1.04;
+          final p1 = c + Offset(cos(ang + w), sin(ang + w)) * r * 1.04;
+          final tip = c + Offset(cos(ang + .05 * sin(tau * (t + i * .1))), sin(ang + .05 * sin(tau * (t + i * .1)))) * (r * 1.04 + len);
+          final path = Path()
+            ..moveTo(p0.dx, p0.dy)
+            ..quadraticBezierTo((p0.dx + tip.dx) / 2, (p0.dy + tip.dy) / 2, tip.dx, tip.dy)
+            ..quadraticBezierTo((p1.dx + tip.dx) / 2, (p1.dy + tip.dy) / 2, p1.dx, p1.dy)
+            ..close();
+          canvas.drawPath(path, Paint()..color = Color.lerp(const Color(0xFFFFD54F), const Color(0xFFFF5722), fl)!.withOpacity(.9));
+        }
+        stroke
+          ..strokeWidth = r * .08
+          ..color = const Color(0xFFFF8A3D);
+        canvas.drawCircle(c, r * 1.05, stroke);
+      case 11: // frost
+        stroke
+          ..strokeWidth = r * .08
+          ..color = const Color(0xFFB3E5FC).withOpacity(.85);
+        canvas.drawCircle(c, r * 1.07, stroke);
+        for (var i = 0; i < 10; i++) {
+          final ang = tau * i / 10 + tau * t * .1;
+          final p = c + Offset(cos(ang), sin(ang)) * r * 1.2;
+          final k = .6 + .4 * sin(tau * (t + i / 10));
+          canvas.save();
+          canvas.translate(p.dx, p.dy);
+          canvas.rotate(ang + pi / 4);
+          final s = r * (.1 + .08 * k) * (i.isEven ? 1.4 : 1);
+          final d = Path()
+            ..moveTo(0, -s * 1.5)
+            ..lineTo(s, 0)
+            ..lineTo(0, s * 1.5)
+            ..lineTo(-s, 0)
+            ..close();
+          canvas.drawPath(d, Paint()..color = Color.lerp(const Color(0xFFE1F5FE), a, .25)!.withOpacity(.5 + .5 * k));
+          canvas.restore();
+        }
+      case 12: // hearts
+        for (var i = 0; i < 7; i++) {
+          final ph = (t + i / 7) % 1.0;
+          final x = c.dx + (_rnd(i) * 2 - 1) * r * 1.25;
+          final y = c.dy + r * 1.15 - ph * r * 2.5;
+          final sz = r * (.1 + .08 * _rnd(i, 1));
+          canvas.drawPath(_heart(Offset(x + sin(tau * ph * 2) * r * .08, y), sz), Paint()..color = (i.isEven ? a : b).withOpacity(sin(pi * ph).clamp(0.0, 1.0) * .95));
+        }
+      case 13: // lightning
+        final flash = pow(max(0.0, sin(tau * t * 2)), 6).toDouble();
+        stroke
+          ..strokeWidth = r * .06
+          ..color = Color.lerp(a, Colors.white, .5)!.withOpacity(.55 + .45 * flash);
+        canvas.drawCircle(c, r * 1.08, stroke);
+        for (var i = 0; i < 4; i++) {
+          final base = tau * i / 4 + .5 + (t * 2).floor() * 1.1;
+          final path = Path();
+          var p = c + Offset(cos(base), sin(base)) * r * 1.08;
+          path.moveTo(p.dx, p.dy);
+          for (var k = 1; k <= 4; k++) {
+            final ang = base + (_rnd(i * 5 + k, (t * 2).floor()) - .5) * .5;
+            p = c + Offset(cos(ang), sin(ang)) * (r * (1.08 + .12 * k));
+            path.lineTo(p.dx, p.dy);
+          }
+          canvas.drawPath(
+            path,
+            Paint()
+              ..style = PaintingStyle.stroke
+              ..strokeWidth = r * .07
+              ..strokeJoin = StrokeJoin.round
+              ..color = Color.lerp(a, Colors.white, .7)!.withOpacity(flash),
+          );
+        }
+      case 14: // radar
+        stroke
+          ..strokeWidth = r * .03
+          ..color = a.withOpacity(.5);
+        canvas.drawCircle(c, r * 1.1, stroke);
+        canvas.drawCircle(c, r * 1.3, stroke);
+        stroke
+          ..strokeWidth = r * .24
+          ..shader = SweepGradient(colors: [a.withOpacity(0), a.withOpacity(.75)], stops: const [.6, 1], transform: GradientRotation(tau * t)).createShader(Rect.fromCircle(center: c, radius: r * 1.2));
+        canvas.drawCircle(c, r * 1.2, stroke);
+      case 15: // ripples
+        for (var i = 0; i < 3; i++) {
+          final ph = (t + i / 3) % 1.0;
+          stroke
+            ..strokeWidth = r * .07
+            ..color = (i.isEven ? a : b).withOpacity((1 - ph) * .8);
+          canvas.drawCircle(c, r * (1.05 + .45 * ph), stroke);
+        }
+      case 16: // sakura
+        for (var i = 0; i < 9; i++) {
+          final ph = (t + _rnd(i)) % 1.0;
+          final x = c.dx + (_rnd(i, 2) * 2 - 1) * r * 1.3 + sin(tau * ph * 2 + i) * r * .15;
+          final y = c.dy - r * 1.3 + ph * r * 2.7;
+          canvas.save();
+          canvas.translate(x, y);
+          canvas.rotate(tau * (ph + _rnd(i, 3)));
+          canvas.drawOval(Rect.fromCenter(center: Offset.zero, width: r * .22, height: r * .13), Paint()..color = const Color(0xFFFFB7C5).withOpacity(sin(pi * ph).clamp(0.0, 1.0)));
+          canvas.restore();
+        }
+        stroke
+          ..strokeWidth = r * .05
+          ..color = const Color(0xFFFFB7C5).withOpacity(.7);
+        canvas.drawCircle(c, r * 1.06, stroke);
+      case 17: // twinkle
+        for (var i = 0; i < 10; i++) {
+          final ang = tau * i / 10 + .2;
+          final k = .5 + .5 * sin(tau * (t * 2 + i * .37));
+          final p = c + Offset(cos(ang), sin(ang)) * r * (1.22 + .06 * (i % 3));
+          _star(canvas, p, r * (.06 + .17 * k), (i % 3 == 0 ? Colors.white : (i.isEven ? a : b)).withOpacity(.25 + .75 * k));
+        }
+      case 18: // devil horns
+        final sway = sin(tau * t) * .04;
+        for (final sd in [-1.0, 1.0]) {
+          canvas.save();
+          canvas.translate(c.dx + sd * r * .55, c.dy - r * .85);
+          canvas.rotate(sd * (.25 + sway));
+          final h = Path()
+            ..moveTo(-sd * r * .14, 0)
+            ..quadraticBezierTo(-sd * r * .12, -r * .45, sd * r * .2, -r * .62)
+            ..quadraticBezierTo(sd * r * .05, -r * .3, sd * r * .16, 0)
+            ..close();
+          canvas.drawPath(h, Paint()..shader = LinearGradient(begin: Alignment.bottomCenter, end: Alignment.topCenter, colors: [const Color(0xFF7F0000), const Color(0xFFFF1744)]).createShader(Rect.fromLTWH(-r * .3, -r * .65, r * .6, r * .65)));
+          canvas.restore();
+        }
+      case 19: // bunny ears
+        for (final sd in [-1.0, 1.0]) {
+          canvas.save();
+          canvas.translate(c.dx + sd * r * .38, c.dy - r * .88);
+          canvas.rotate(sd * (.18 + .05 * sin(tau * t + (sd > 0 ? 1 : 0))));
+          canvas.drawOval(Rect.fromCenter(center: Offset(0, -r * .5), width: r * .38, height: r * 1.1), Paint()..color = a);
+          canvas.drawOval(Rect.fromCenter(center: Offset(0, -r * .5), width: r * .2, height: r * .82), Paint()..color = const Color(0xFFFFC1D6));
+          canvas.restore();
+        }
+      case 20: // laurel
+        for (final sd in [-1.0, 1.0]) {
+          for (var i = 0; i < 8; i++) {
+            final ang = pi / 2 + sd * (.25 + i * .3);
+            final p = c + Offset(cos(ang), sin(ang)) * r * 1.13;
+            canvas.save();
+            canvas.translate(p.dx, p.dy);
+            canvas.rotate(ang + pi / 2 + sd * (.5 + .05 * sin(tau * t + i)));
+            canvas.drawOval(Rect.fromCenter(center: Offset.zero, width: r * .13, height: r * .34), Paint()..color = (i.isEven ? a : b));
+            canvas.restore();
+          }
+        }
+      case 21: // glitch
+        final jump = sin(tau * t * 3) > .75;
+        final dx = r * (jump ? .09 : .025);
+        for (final e in [(const Color(0xFFFF1744), dx), (const Color(0xFF00E5FF), -dx)]) {
+          stroke
+            ..strokeWidth = r * .07
+            ..color = e.$1.withOpacity(.75);
+          canvas.drawCircle(c + Offset(e.$2, 0), r * 1.08, stroke);
+        }
+        stroke
+          ..strokeWidth = r * .05
+          ..color = Colors.white.withOpacity(.9);
+        canvas.drawCircle(c, r * 1.08, stroke);
+        if (jump) {
+          final y = c.dy + (_rnd((t * 30).floor()) * 2 - 1) * r;
+          canvas.drawRect(Rect.fromLTWH(c.dx - r * 1.3, y, r * 2.6, r * .06), Paint()..color = a.withOpacity(.8));
+        }
+      case 22: // vortex
+        for (var arm = 0; arm < 3; arm++) {
+          stroke
+            ..strokeWidth = r * .12
+            ..strokeCap = StrokeCap.round
+            ..color = a.withOpacity(.85);
+          canvas.drawArc(Rect.fromCircle(center: c, radius: r * 1.15), tau * t + arm * tau / 3, .9, false, stroke);
+          stroke
+            ..strokeWidth = r * .07
+            ..color = b.withOpacity(.8);
+          canvas.drawArc(Rect.fromCircle(center: c, radius: r * 1.3), -tau * t * 1.4 + arm * tau / 3, .6, false, stroke);
+        }
+      case 23: // bubbles
+        for (var i = 0; i < 8; i++) {
+          final ph = (t + _rnd(i)) % 1.0;
+          final x = c.dx + (_rnd(i, 4) * 2 - 1) * r * 1.2 + sin(tau * ph * 2 + i) * r * .1;
+          final y = c.dy + r * 1.3 - ph * r * 2.7;
+          final rad = r * (.07 + .1 * _rnd(i, 5));
+          final op = sin(pi * ph).clamp(0.0, 1.0);
+          canvas.drawCircle(Offset(x, y), rad, Paint()..color = a.withOpacity(.12 * op));
+          canvas.drawCircle(Offset(x, y), rad, Paint()..style = PaintingStyle.stroke..strokeWidth = r * .03..color = Colors.white.withOpacity(.7 * op));
+          canvas.drawCircle(Offset(x - rad * .35, y - rad * .35), rad * .18, Paint()..color = Colors.white.withOpacity(.8 * op));
+        }
+      case 24: // snowfall
+        for (var i = 0; i < 18; i++) {
+          final ph = (t + _rnd(i)) % 1.0;
+          final x = size.width * _rnd(i, 6) + sin(tau * ph * 2 + i) * r * .1;
+          final y = size.height * ph;
+          canvas.drawCircle(Offset(x, y), r * (.03 + .05 * _rnd(i, 7)), Paint()..color = Colors.white.withOpacity(.85));
+        }
+        stroke
+          ..strokeWidth = r * .05
+          ..color = const Color(0xFFE1F5FE).withOpacity(.6);
+        canvas.drawCircle(c, r * 1.06, stroke);
+      case 25: // fireflies
+        for (var i = 0; i < 9; i++) {
+          final ang = tau * (t * (.3 + .2 * _rnd(i)) + _rnd(i, 8));
+          final rad = r * (1.15 + .22 * sin(tau * (t * 2 + _rnd(i, 9))));
+          final p = c + Offset(cos(ang), sin(ang)) * rad;
+          final k = .4 + .6 * (.5 + .5 * sin(tau * (t * 3 + _rnd(i, 10))));
+          for (var g = 3; g >= 1; g--) {
+            canvas.drawCircle(p, r * .05 * g * 1.6, Paint()..color = const Color(0xFFFFF176).withOpacity(.12 * k));
+          }
+          canvas.drawCircle(p, r * .05, Paint()..color = const Color(0xFFFFF59D).withOpacity(k));
+        }
+      case 26: // eclipse
+        stroke
+          ..strokeWidth = r * .16
+          ..color = const Color(0xFF0B0B10);
+        canvas.drawCircle(c, r * 1.1, stroke);
+        final k = .6 + .4 * sin(tau * t);
+        _glowCircle(canvas, c, r * 1.19, r * .04, Color.lerp(a, Colors.white, .7)!, k, r * .3);
+      case 27: // diamond spin
+        for (var i = 0; i < 2; i++) {
+          canvas.save();
+          canvas.translate(c.dx, c.dy);
+          canvas.rotate(tau * t * (i == 0 ? 1 : -1) + i * pi / 4);
+          stroke
+            ..strokeWidth = r * .05
+            ..color = (i == 0 ? a : b).withOpacity(.9);
+          final s = r * 1.12;
+          canvas.drawRect(Rect.fromLTRB(-s, -s, s, s), stroke);
+          canvas.restore();
+        }
+      case 28: // heartbeat
+        final beat = pow(max(0.0, sin(tau * t * 2)), 4).toDouble();
+        stroke
+          ..strokeWidth = r * (.08 + .05 * beat)
+          ..color = Color.lerp(a, const Color(0xFFFF1744), .5)!;
+        canvas.drawCircle(c, r * (1.07 + .07 * beat), stroke);
+        _glowCircle(canvas, c, r * (1.07 + .07 * beat), r * .03, const Color(0xFFFF5252), beat * .8, r * .3);
     }
   }
 
@@ -178,12 +441,11 @@ class _DecoPainter extends CustomPainter {
   bool shouldRepaint(_DecoPainter old) => old.t != t || old.id != id || old.a != a || old.b != b;
 }
 
-/// Draws a decoration around [child] (an avatar of [size]): a built-in one, a custom image, or both.
+/// Draws a built-in decoration around [child] (an avatar of [size]).
 class AvatarDeco extends StatefulWidget {
-  const AvatarDeco({super.key, required this.size, required this.deco, required this.custom, required this.a, required this.b, required this.child});
+  const AvatarDeco({super.key, required this.size, required this.deco, required this.a, required this.b, required this.child});
   final double size;
   final int deco;
-  final String? custom;
   final Color a, b;
   final Widget child;
   @override
@@ -214,7 +476,7 @@ class _AvatarDecoState extends State<AvatarDeco> with SingleTickerProviderStateM
 
   @override
   Widget build(BuildContext context) {
-    if (widget.deco <= 0 && widget.custom == null) return widget.child;
+    if (widget.deco <= 0 || widget.deco >= pDecos.length) return widget.child;
     final s = widget.size, pad = s * .25, big = s * 1.5;
     return SizedBox.square(
       dimension: s,
@@ -232,7 +494,6 @@ class _AvatarDecoState extends State<AvatarDeco> with SingleTickerProviderStateM
               ),
             ),
           ),
-        if (widget.custom != null) Positioned(left: -pad, top: -pad, width: big, height: big, child: IgnorePointer(child: MemImage(widget.custom!, fit: BoxFit.contain, cacheWidth: 400))),
       ]),
     );
   }

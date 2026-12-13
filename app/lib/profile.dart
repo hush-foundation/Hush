@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:collection';
 import 'dart:io';
 import 'dart:ui' show ImageFilter;
@@ -33,8 +34,27 @@ const pFonts = [
   PFont('Anton', 'Anton'),
   PFont('Mono', 'AnonymousPro'),
   PFont('Comic', 'ComicRelief'),
+  PFont('Archivo Black', 'ArchivoBlack'),
+  PFont('Bitter', 'Bitter'),
+  PFont('Cardo', 'Cardo'),
+  PFont('Crimson', 'CrimsonText'),
+  PFont('DM Sans', 'DMSans'),
+  PFont('Fira Sans', 'FiraSans'),
+  PFont('Gelasio', 'Gelasio'),
+  PFont('Montserrat', 'Montserrat'),
+  PFont('Open Sans', 'OpenSans'),
+  PFont('Script', 'TeXGyreChorus'),
+  PFont('Bookman', 'TeXGyreBonum'),
+  PFont('Avant', 'TeXGyreAdventor'),
+  PFont('Schoolbook', 'TeXGyreSchola'),
+  PFont('Typewriter', 'TeXGyreCursor'),
 ];
-const pEffects = ['None', 'Glow', 'Shimmer', 'Gradient', 'Neon'];
+
+/// Index = what is sent to contacts. Never reorder, only append.
+const pEffects = ['None', 'Glow', 'Shimmer', 'Gradient', 'Neon', 'Rainbow', 'Fire', 'Ice', 'Glitch', 'Outline', 'Retro', 'Pulse', 'Gold'];
+
+/// Effects that move (drawn still in lists).
+const _movingFx = {2, 4, 5, 8, 11};
 const pColors = [0xFFFFB02E, 0xFFFF7A59, 0xFFE5486E, 0xFFB388FF, 0xFF8B5CF6, 0xFF4FC3F7, 0xFF0EA5C6, 0xFF3FA564, 0xFFA5D6A7, 0xFFF1F1F1];
 
 String? fontFamily(int i) => (i >= 0 && i < pFonts.length) ? pFonts[i].family : null;
@@ -120,8 +140,8 @@ class ProfAvatar extends StatelessWidget {
       ]),
     );
     final pr = prof;
-    if (pr == null || (pr.deco == 0 && pr.dc == null)) return core;
-    return AvatarDeco(size: size, deco: pr.deco, custom: pr.dc, a: pr.mainColor(cs), b: pr.sideColor(cs), child: core);
+    if (pr == null || pr.deco <= 0 || pr.deco >= pDecos.length) return core;
+    return AvatarDeco(size: size, deco: pr.deco, a: pr.mainColor(cs), b: pr.sideColor(cs), child: core);
   }
 }
 
@@ -151,7 +171,7 @@ class FxText extends StatefulWidget {
 class _FxTextState extends State<FxText> with SingleTickerProviderStateMixin {
   late final AnimationController _c = AnimationController(vsync: this, duration: const Duration(milliseconds: 2600));
 
-  bool get _moving => widget.animate && (widget.prof?.fx == 2 || widget.prof?.fx == 4);
+  bool get _moving => widget.animate && _movingFx.contains(widget.prof?.fx);
 
   @override
   void initState() {
@@ -198,6 +218,51 @@ class _FxTextState extends State<FxText> with SingleTickerProviderStateMixin {
       case 4:
         TextStyle neon(double a) => base.copyWith(color: Color.lerp(col, Colors.white, .55), shadows: [Shadow(color: col.withOpacity(.9 * a), blurRadius: 6), Shadow(color: col.withOpacity(.7 * a), blurRadius: 18), Shadow(color: col.withOpacity(.5 * a), blurRadius: 34)]);
         return _moving ? AnimatedBuilder(animation: _c, builder: (_, __) => t(neon(.7 + .3 * sin(_c.value * 2 * pi)))) : t(neon(1));
+      case 5: // rainbow
+        Widget rainbow(double v) => ShaderMask(
+              blendMode: BlendMode.srcIn,
+              shaderCallback: (r) => LinearGradient(colors: const [Color(0xFFFF5252), Color(0xFFFFEB3B), Color(0xFF69F0AE), Color(0xFF40C4FF), Color(0xFFB388FF), Color(0xFFFF5252)], tileMode: TileMode.mirror, transform: _Slide(v)).createShader(Rect.fromLTWH(0, 0, max(r.width, 1), r.height)),
+              child: t(base.copyWith(color: Colors.white)),
+            );
+        return _moving ? AnimatedBuilder(animation: _c, builder: (_, __) => rainbow(_c.value)) : rainbow(0);
+      case 6: // fire
+        return ShaderMask(
+          blendMode: BlendMode.srcIn,
+          shaderCallback: (r) => const LinearGradient(begin: Alignment.bottomCenter, end: Alignment.topCenter, colors: [Color(0xFFFF3D00), Color(0xFFFF9100), Color(0xFFFFEA00)]).createShader(r),
+          child: t(base.copyWith(color: Colors.white, shadows: const [Shadow(color: Color(0xAAFF6D00), blurRadius: 14)])),
+        );
+      case 7: // ice
+        return ShaderMask(
+          blendMode: BlendMode.srcIn,
+          shaderCallback: (r) => const LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [Color(0xFFFFFFFF), Color(0xFF80DEEA), Color(0xFF4FC3F7)]).createShader(r),
+          child: t(base.copyWith(color: Colors.white, shadows: const [Shadow(color: Color(0x884FC3F7), blurRadius: 12)])),
+        );
+      case 8: // glitch
+        Widget glitch(double v) {
+          final j = sin(v * 2 * pi * 3) > .7 ? 3.0 : 1.0;
+          return Stack(children: [
+            Transform.translate(offset: Offset(-j, 0), child: t(base.copyWith(color: const Color(0xAAFF1744)))),
+            Transform.translate(offset: Offset(j, 0), child: t(base.copyWith(color: const Color(0xAA00E5FF)))),
+            t(base.copyWith(color: col)),
+          ]);
+        }
+        return _moving ? AnimatedBuilder(animation: _c, builder: (_, __) => glitch(_c.value)) : glitch(0);
+      case 9: // outline
+        return Stack(children: [
+          Text(widget.text, maxLines: widget.maxLines, overflow: TextOverflow.ellipsis, style: base.copyWith(foreground: Paint()..style = PaintingStyle.stroke..strokeWidth = 1.6..color = col)),
+          Text(widget.text, maxLines: widget.maxLines, overflow: TextOverflow.ellipsis, style: base.copyWith(color: col.withOpacity(.12))),
+        ]);
+      case 10: // retro
+        return t(base.copyWith(color: col, shadows: [Shadow(color: col.withOpacity(.45), offset: const Offset(2, 2)), Shadow(color: col.withOpacity(.25), offset: const Offset(4, 4))]));
+      case 11: // pulse
+        Widget pulse(double v) => Opacity(opacity: .72 + .28 * (.5 + .5 * sin(v * 2 * pi)), child: t(base.copyWith(color: col, shadows: [Shadow(color: col.withOpacity(.6), blurRadius: 8)])));
+        return _moving ? AnimatedBuilder(animation: _c, builder: (_, __) => pulse(_c.value)) : pulse(.25);
+      case 12: // gold
+        return ShaderMask(
+          blendMode: BlendMode.srcIn,
+          shaderCallback: (r) => const LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [Color(0xFFFFF3B0), Color(0xFFFFC107), Color(0xFF8D6E00), Color(0xFFFFD54F)], stops: [0, .45, .55, 1]).createShader(r),
+          child: t(base.copyWith(color: Colors.white)),
+        );
       default:
         return t(base.copyWith(color: col));
     }
@@ -206,52 +271,96 @@ class _FxTextState extends State<FxText> with SingleTickerProviderStateMixin {
 
 // ------------------------------------------------------------------ video effect
 
-/// Looping, silent video laid over a banner. Needs a real file, so the decrypted copy is
-/// written to a temp folder that is wiped on sign-out. Fails quietly if the platform cannot play it.
-class FxVideo extends StatefulWidget {
-  const FxVideo(this.hash, {super.key});
+/// A person's video effect, played once over the whole profile card (like Discord) and faded out.
+/// Tap the card to play it again. Needs a real file, so the decrypted copy is written to a temp
+/// folder that is wiped on sign-out. Fails quietly if the platform cannot play it.
+class FxOverlay extends StatefulWidget {
+  const FxOverlay({super.key, required this.hash, required this.child});
   final String hash;
+  final Widget child;
   @override
-  State<FxVideo> createState() => _FxVideoState();
+  State<FxOverlay> createState() => _FxOverlayState();
 }
 
-class _FxVideoState extends State<FxVideo> with WidgetsBindingObserver {
+class _FxOverlayState extends State<FxOverlay> {
+  static const _maxPlay = Duration(seconds: 8);
   Player? _p;
   VideoController? _c;
+  StreamSubscription<bool>? _sub;
+  Timer? _cap;
+  double _o = 0;
+  bool _busy = false;
+  int _gen = 0;
 
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addObserver(this);
-    _start();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _play());
   }
 
-  Future<void> _start() async {
+  @override
+  void didUpdateWidget(FxOverlay old) {
+    super.didUpdateWidget(old);
+    if (old.hash != widget.hash) {
+      _end().then((_) => _play());
+    }
+  }
+
+  Future<void> _play() async {
+    if (_busy || !mounted || !Account.fxOn) return;
+    _busy = true;
+    final gen = ++_gen;
     try {
       final f = await MediaCache.tempFile(widget.hash, 'mp4');
-      if (f == null || !mounted) return;
+      if (f == null || !mounted || gen != _gen) {
+        _busy = false;
+        return;
+      }
       final pl = Player();
       _p = pl;
-      _c = VideoController(pl);
       await pl.setVolume(0);
-      await pl.setPlaylistMode(PlaylistMode.loop);
+      await pl.setPlaylistMode(PlaylistMode.none);
+      _sub = pl.stream.completed.listen((done) {
+        if (done) _end();
+      });
+      _cap = Timer(_maxPlay, _end);
       await pl.open(Media(Uri.file(f).toString()));
-      if (mounted) setState(() {});
+      if (!mounted || gen != _gen) {
+        await _end();
+        return;
+      }
+      setState(() {
+        _c = VideoController(pl);
+        _o = .9;
+      });
+    } catch (_) {
+      await _end();
+    }
+  }
+
+  Future<void> _end() async {
+    final pl = _p;
+    if (pl == null) {
+      _busy = false;
+      return;
+    }
+    _p = null;
+    _cap?.cancel();
+    await _sub?.cancel();
+    if (mounted) setState(() => _o = 0);
+    await Future.delayed(const Duration(milliseconds: 500));
+    if (mounted) setState(() => _c = null);
+    _busy = false;
+    try {
+      await pl.dispose();
     } catch (_) {}
   }
 
   @override
-  void didChangeAppLifecycleState(AppLifecycleState s) {
-    if (s == AppLifecycleState.resumed) {
-      _p?.play();
-    } else {
-      _p?.pause();
-    }
-  }
-
-  @override
   void dispose() {
-    WidgetsBinding.instance.removeObserver(this);
+    _gen++;
+    _cap?.cancel();
+    _sub?.cancel();
     _p?.dispose();
     super.dispose();
   }
@@ -259,8 +368,19 @@ class _FxVideoState extends State<FxVideo> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) {
     final c = _c;
-    if (c == null) return const SizedBox.shrink();
-    return IgnorePointer(child: Opacity(opacity: .85, child: Video(controller: c, fit: BoxFit.cover, controls: NoVideoControls)));
+    return GestureDetector(
+      behavior: HitTestBehavior.translucent,
+      onTap: _play,
+      child: Stack(children: [
+        widget.child,
+        if (c != null)
+          Positioned.fill(
+            child: IgnorePointer(
+              child: AnimatedOpacity(opacity: _o, duration: const Duration(milliseconds: 450), child: Video(controller: c, fit: BoxFit.cover, controls: NoVideoControls)),
+            ),
+          ),
+      ]),
+    );
   }
 }
 
@@ -300,7 +420,6 @@ class ProfileCard extends StatelessWidget {
             child: Stack(fit: StackFit.expand, children: [
               DecoratedBox(decoration: BoxDecoration(gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [accent.withOpacity(.6), side.withOpacity(.25)]))),
               if (prof.bn != null) MemImage(prof.bn!, cacheWidth: 1080),
-              if (prof.ef != null && Account.fxOn) FxVideo(prof.ef!, key: ValueKey(prof.ef)),
               DecoratedBox(decoration: BoxDecoration(gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [Colors.transparent, cs.surfaceContainer.withOpacity(.9)], stops: const [.55, 1]))),
             ]),
           ),
@@ -325,6 +444,7 @@ class ProfileCard extends StatelessWidget {
           ]),
         ]),
     );
+    if (prof.ef != null && Account.fxOn) body = FxOverlay(key: ValueKey(prof.ef), hash: prof.ef!, child: body);
     if (glass) body = ClipRRect(borderRadius: BorderRadius.circular(28), child: BackdropFilter(filter: ImageFilter.blur(sigmaX: 14, sigmaY: 14), child: body));
     return Theme(data: themeData, child: ClipRRect(borderRadius: BorderRadius.circular(28), child: body));
   }
@@ -443,7 +563,7 @@ class _ProfileEditorState extends State<ProfileEditor> {
   void _snack(String s) => ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(s)));
 
   Future<void> _pick(String slot, {required bool video, required int cap}) async {
-    final exts = video ? ['mp4'] : (slot == 'dc' ? ['png', 'gif', 'webp'] : ['png', 'jpg', 'jpeg', 'gif', 'webp']);
+    final exts = video ? ['mp4'] : ['png', 'jpg', 'jpeg', 'gif', 'webp'];
     final r = await Account.away(() => FilePicker.pickFiles(type: FileType.custom, allowedExtensions: exts));
     if (r.isEmpty) return;
     final path = r.single.path;
@@ -472,7 +592,7 @@ class _ProfileEditorState extends State<ProfileEditor> {
     return ListenableBuilder(
       listenable: h,
       builder: (_, __) {
-        final live = Prof(name: _name.text, bio: _bio.text, color: _color, font: _font, fx: _fx, av: h.me.av, bn: h.me.bn, ef: h.me.ef, wp: h.me.wp, dc: h.me.dc, deco: _deco, c2: _c2, ptheme: _ptheme, card: _card);
+        final live = Prof(name: _name.text, bio: _bio.text, color: _color, font: _font, fx: _fx, av: h.me.av, bn: h.me.bn, ef: h.me.ef, wp: h.me.wp, deco: _deco, c2: _c2, ptheme: _ptheme, card: _card);
         Widget mediaRow(IconData i, String label, String? have, String slot, bool video, int cap) => ListTile(
               contentPadding: EdgeInsets.zero,
               leading: CircleAvatar(backgroundColor: cs.primaryContainer, child: Icon(i, color: cs.onPrimaryContainer)),
@@ -509,9 +629,6 @@ class _ProfileEditorState extends State<ProfileEditor> {
                     for (var i = 0; i < pDecos.length; i++) _decoTile(i, live, cs),
                   ]),
                 ),
-                mediaRow(Icons.auto_awesome_outlined, 'Your own decoration (transparent PNG, GIF or WebP, up to 1 MB)', h.me.dc, 'dc', false, 1024 * 1024),
-                if (h.mediaErr.isNotEmpty) Padding(padding: const EdgeInsets.only(bottom: 6), child: Text(h.mediaErr, style: tt.bodySmall?.copyWith(color: cs.error))),
-                if (h.me.dc != null) Text('If your picture is hidden behind a square, your decoration has a solid background. Tap the X to remove it.', style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant)),
                 head('Profile theme'),
                 Wrap(spacing: 10, runSpacing: 10, children: [
                   for (var i = 1; i < pThemes.length; i++) _themeChip(i, cs),
@@ -593,7 +710,6 @@ class _ProfileEditorState extends State<ProfileEditor> {
             child: AvatarDeco(
               size: 40,
               deco: i,
-              custom: null,
               a: a,
               b: b,
               child: ProfAvatar(name: live.name.isEmpty ? 'You' : live.name, prof: Prof(av: live.av, color: live.color), size: 40),

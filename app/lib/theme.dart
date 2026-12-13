@@ -5,8 +5,12 @@ import 'package:flutter/cupertino.dart';
 enum GlassKind { none, frosted, liquid }
 
 class HushTheme {
-  const HushTheme(this.id, this.name, this.seed, this.brightness, {this.amoled = false, this.glass = GlassKind.none, this.group = 'Classic'});
+  const HushTheme(this.id, this.name, this.seed, this.brightness, {this.amoled = false, this.glass = GlassKind.none, this.group = 'Classic', this.radius = 16, this.font});
   final String id, name, group;
+
+  /// Corner roundness of buttons and fields, and the app's font (null = default).
+  final double radius;
+  final String? font;
   final Color seed;
   final Brightness brightness;
   final bool amoled;
@@ -17,7 +21,15 @@ class HushTheme {
   /// Colour that glass surfaces are tinted with.
   Color get tint => dark ? const Color(0xFF0B1220) : const Color(0xFFFFFFFF);
 
-  ThemeData build() {
+  /// [wall]: a wallpaper is showing behind the app, so pages must be see-through.
+  ThemeData build({bool wall = false}) => _build().copyWith(
+        scaffoldBackgroundColor: wall ? Colors.transparent : null,
+        appBarTheme: wall ? const AppBarTheme(backgroundColor: Colors.transparent, scrolledUnderElevation: 0, elevation: 0) : null,
+        navigationBarTheme: wall ? const NavigationBarThemeData(backgroundColor: Colors.transparent, elevation: 0) : null,
+        navigationRailTheme: wall ? const NavigationRailThemeData(backgroundColor: Colors.transparent) : null,
+      );
+
+  ThemeData _build() {
     var cs = ColorScheme.fromSeed(seedColor: seed, brightness: brightness);
     if (glass != GlassKind.none) {
       final k = glass == GlassKind.liquid ? 0.0 : .1; // frosted is a little more opaque
@@ -33,6 +45,7 @@ class HushTheme {
       final solid = tint.withOpacity(dark ? .90 : .93);
       return ThemeData(
         useMaterial3: true,
+        fontFamily: font,
         colorScheme: cs,
         scaffoldBackgroundColor: Colors.transparent,
         canvasColor: Colors.transparent,
@@ -46,10 +59,10 @@ class HushTheme {
         inputDecorationTheme: InputDecorationTheme(
           filled: true,
           fillColor: cs.surfaceContainerHigh,
-          border: OutlineInputBorder(borderRadius: BorderRadius.circular(16), borderSide: BorderSide.none),
+          border: OutlineInputBorder(borderRadius: BorderRadius.circular(radius), borderSide: BorderSide.none),
           contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
         ),
-        filledButtonTheme: FilledButtonThemeData(style: FilledButton.styleFrom(minimumSize: const Size(64, 52), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)))),
+        filledButtonTheme: FilledButtonThemeData(style: FilledButton.styleFrom(minimumSize: const Size(64, 52), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(radius)))),
         snackBarTheme: SnackBarThemeData(behavior: SnackBarBehavior.floating, backgroundColor: solid, contentTextStyle: TextStyle(color: cs.onSurface), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14))),
         pageTransitionsTheme: const PageTransitionsTheme(builders: {
           TargetPlatform.android: FadeForwardsPageTransitionsBuilder(),
@@ -72,6 +85,7 @@ class HushTheme {
     }
     return ThemeData(
       useMaterial3: true,
+      fontFamily: font,
       colorScheme: cs,
       scaffoldBackgroundColor: cs.surface,
       visualDensity: VisualDensity.standard,
@@ -79,13 +93,13 @@ class HushTheme {
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
         fillColor: cs.surfaceContainerHigh,
-        border: OutlineInputBorder(borderRadius: BorderRadius.circular(16), borderSide: BorderSide.none),
+        border: OutlineInputBorder(borderRadius: BorderRadius.circular(radius), borderSide: BorderSide.none),
         contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
       ),
       filledButtonTheme: FilledButtonThemeData(
         style: FilledButton.styleFrom(
           minimumSize: const Size(64, 52),
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(radius)),
         ),
       ),
       snackBarTheme: SnackBarThemeData(behavior: SnackBarBehavior.floating, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14))),

@@ -17,6 +17,7 @@ class AuthPage extends StatefulWidget {
 }
 
 class _AuthPageState extends State<AuthPage> {
+  final _name = TextEditingController();
   final _email = TextEditingController();
   final _pw = TextEditingController();
   final _pw2 = TextEditingController();
@@ -35,7 +36,7 @@ class _AuthPageState extends State<AuthPage> {
 
   @override
   void dispose() {
-    for (final c in [_email, _pw, _pw2, _pin]) {
+    for (final c in [_name, _email, _pw, _pw2, _pin]) {
       c.dispose();
     }
     super.dispose();
@@ -67,6 +68,8 @@ class _AuthPageState extends State<AuthPage> {
 
   Future<String?> _withPassword({required bool create}) async {
     final email = _email.text.trim();
+    final name = _name.text.trim();
+    if (create && name.isEmpty) return 'Choose a name. It is what your friends see.';
     if (!email.contains('@') || email.length < 5) return 'Enter a valid email (used only as part of your key — never sent anywhere).';
     if (create) {
       if (_pw.text.length < 10) return 'Use a password of at least 10 characters.';
@@ -80,6 +83,7 @@ class _AuthPageState extends State<AuthPage> {
     if (e == null && create) {
       Account.meta = {'keyfile': _keyfile.isNotEmpty, 'pin': false, 'bio': false};
       await Account.saveMeta();
+      Account.session?.saveProfile(name: name.length > 32 ? name.substring(0, 32) : name);
     }
     return e;
   }
@@ -184,6 +188,10 @@ class _AuthPageState extends State<AuthPage> {
                   ],
                   TextButton(onPressed: () => setState(() => _usePw = true), child: const Text('Use email and password')),
                 ] else ...[
+                  if (_signup) ...[
+                    TextField(controller: _name, maxLength: 32, textCapitalization: TextCapitalization.words, autofillHints: const [AutofillHints.nickname], decoration: const InputDecoration(labelText: 'Your name', helperText: 'Shown to your friends. You can change it later.', prefixIcon: Icon(Icons.badge_outlined), counterText: '')),
+                    const SizedBox(height: 12),
+                  ],
                   TextField(controller: _email, keyboardType: TextInputType.emailAddress, autofillHints: const [AutofillHints.email], decoration: const InputDecoration(labelText: 'Email', prefixIcon: Icon(Icons.alternate_email))),
                   const SizedBox(height: 12),
                   TextField(

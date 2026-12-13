@@ -306,6 +306,69 @@ pub fn may_be_transparent(d: &[u8]) -> bool {
     }
 }
 
+// ---------------------------------------------------------------- chat media
+
+/// Largest picture side we open in a chat (the screen shows a downscaled copy).
+pub const MAX_VIEW_SIDE: u32 = 16384;
+
+/// What kind of media a file name says it is, if it is something the chat can show itself.
+pub fn view_kind(name: &str) -> Option<&'static str> {
+    let ext = name.rsplit_once('.')?.1.to_ascii_lowercase();
+    match ext.as_str() {
+        "png" | "jpg" | "jpeg" | "gif" | "webp" => Some("image"),
+        "mp4" | "m4v" | "mov" | "webm" => Some("video"),
+        "mp3" | "m4a" | "aac" | "ogg" | "opus" | "wav" | "flac" => Some("audio"),
+        _ => None,
+    }
+}
+
+/// Size limit for opening each kind by itself.
+pub fn view_cap(kind: &str) -> u64 {
+    match kind {
+        "image" => 16 * 1024 * 1024,
+        "audio" => 32 * 1024 * 1024,
+        _ => 64 * 1024 * 1024,
+    }
+}
+
+/// Do the first bytes of a file really look like the kind its name claims? (`head` = up to 1 MiB.)
+pub fn view_ok(kind: &str, head: &[u8]) -> bool {
+    match kind {
+        "image" => match sniff(head) {
+            Some(f @ (Fmt::Png | Fmt::Jpeg | Fmt::Gif | Fmt::Webp)) => {
+                matches!(dims(head, f), Some((w, h)) if w > 0 && h > 0 && w <= MAX_VIEW_SIDE && h <= MAX_VIEW_SIDE)
+            }
+            _ => false,
+        },
+        "video" => head.get(4..8) == Some(b"ftyp") || head.starts_with(&[0x1a, 0x45, 0xdf, 0xa3]),
+        "audio" => {
+            head.starts_with(b"ID3")
+                || head.starts_with(b"OggS")
+                || head.starts_with(b"fLaC")
+                || (head.len() > 12 && &head[..4] == b"RIFF" && &head[8..12] == b"WAVE")
+                || head.get(4..8) == Some(b"ftyp")
+                || matches!(head, [0xff, b, ..] if b & 0xe0 == 0xe0)
+        }
+        _ => false,
+    }
+}
+
+/// Clean a picture for sending in a chat: strip location and camera details, keep animation.
+pub fn prepare_chat_image(d: Vec<u8>) -> Result<Vec<u8>, &'static str> {
+    let f = sniff(&d).ok_or("unsupported picture type")?;
+    let (w, h) = dims(&d, f).ok_or("damaged picture")?;
+    if !matches!(f, Fmt::Png | Fmt::Jpeg | Fmt::Gif | Fmt::Webp) || w == 0 || h == 0 || w > MAX_VIEW_SIDE || h > MAX_VIEW_SIDE {
+        return Err("unsupported picture size");
+    }
+    let out = match f {
+        Fmt::Png => scrub_png(&d),
+        Fmt::Jpeg => scrub_jpeg(&d),
+        Fmt::Gif => scrub_gif(&d),
+        _ => scrub_webp(&d),
+    };
+    out.ok_or("damaged picture")
+}
+
 /// Validate one profile file. `video`: effect slot (MP4) vs picture slot.
 pub fn check(d: &[u8], video: bool, max: usize) -> Result<Fmt, &'static str> {
     if d.len() > max {
@@ -386,6 +449,26 @@ mod tests {
         assert!(!may_be_transparent(b"junk"));
         for n in 0..rgb.len() {
             let _ = may_be_transparent(&rgb[..n]);
+        }
+    }
+
+    #[test]
+    fn chat_media_kinds() {
+        assert_eq!(view_kind("a.PNG"), Some("image"));
+        assert_eq!(view_kind("clip.mp4"), Some("video"));
+        assert_eq!(view_kind("song.mp3"), Some("audio"));
+        assert_eq!(view_kind("run.exe"), None);
+        assert_eq!(view_kind("noext"), None);
+        let png = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x10\0\0\0\x10";
+        assert!(view_ok("image", png));
+        assert!(!view_ok("video", png));
+        assert!(!view_ok("image", b"MZ not a picture"));
+        assert!(view_ok("video", b"\0\0\0\x18ftypmp42"));
+        assert!(view_ok("audio", b"ID3\x04\0\0"));
+        assert!(!view_ok("audio", b"hello world"));
+        for n in 0..png.len() {
+            let _ = view_ok("image", &png[..n]);
+            let _ = prepare_chat_image(png[..n].to_vec());
         }
     }
 

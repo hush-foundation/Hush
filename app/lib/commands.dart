@@ -25,6 +25,12 @@ const commands = <Cmd>[
   Cmd('add_friend', 'Add a friend', 'Paste an invite', Icons.person_add_alt),
   Cmd('edit_profile', 'Edit my profile', 'Picture, banner, decoration, theme', Icons.brush_outlined),
   Cmd('themes', 'Change app theme', 'Classic, frosted and liquid glass', Icons.palette_outlined),
+  Cmd('customize', 'Customize Hush', 'Wallpapers, text size, bubbles, app icon', Icons.tune),
+  Cmd('wallpaper', 'Chat wallpaper', 'A background for this chat only', Icons.wallpaper_outlined),
+  Cmd('schedule', 'Schedule a message', 'Send it later', Icons.schedule_send_outlined, kinds: {'group'}),
+  Cmd('group_info', 'Group settings', 'Members, roles, look, privacy', Icons.settings_outlined, kinds: {'group'}),
+  Cmd('person', 'Block, ignore or unfriend', 'Manage this person', Icons.shield_outlined, kinds: {'dm'}),
+  Cmd('leave', 'Leave this group', 'Stop receiving its messages', Icons.exit_to_app, kinds: {'group'}),
 ];
 
 /// Actions that fit what has been typed so far for this kind of chat (`null` when the popup should be hidden).

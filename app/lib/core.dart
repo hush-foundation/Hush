@@ -122,10 +122,10 @@ class Native {
 
 /// A person's profile card as the engine reports it (media are hashes).
 class Prof {
-  const Prof({this.name = '', this.bio = '', this.color = 0, this.font = 0, this.fx = 0, this.av, this.bn, this.ef, this.wp, this.dc, this.deco = 0, this.c2 = 0, this.ptheme = 0, this.card = 0});
+  const Prof({this.name = '', this.bio = '', this.color = 0, this.font = 0, this.fx = 0, this.av, this.bn, this.ef, this.wp, this.deco = 0, this.c2 = 0, this.ptheme = 0, this.card = 0});
   final String name, bio;
   final int color, font, fx, deco, c2, ptheme, card;
-  final String? av, bn, ef, wp, dc;
+  final String? av, bn, ef, wp;
   Color? get accent => color == 0 ? null : Color(color);
   factory Prof.fromJson(dynamic j) {
     if (j is! Map) return const Prof();
@@ -139,7 +139,6 @@ class Prof {
       bn: j['bn'] as String?,
       ef: j['ef'] as String?,
       wp: j['wp'] as String?,
-      dc: j['dc'] as String?,
       deco: (j['deco'] as num?)?.toInt() ?? 0,
       c2: (j['c2'] as num?)?.toInt() ?? 0,
       ptheme: (j['ptheme'] as num?)?.toInt() ?? 0,
@@ -149,7 +148,8 @@ class Prof {
 }
 
 class Chat {
-  Chat(this.i, this.title, this.kind, this.unread, this.online, this.last, this.pk, this.ttl);
+  Chat(this.i, this.title, this.kind, this.unread, this.online, this.last, this.pk, this.ttl, [this.gcolor = 0, this.gicon = 0]);
+  final int gcolor, gicon;
   final int i;
   final String title, kind, last, pk;
   final int unread, ttl;
@@ -158,11 +158,71 @@ class Chat {
   String get name => title.replaceFirst(RegExp(r'^[@◆#]\s*'), '').split(' · ').first;
 }
 
+/// A picture, clip or sound that came with a message (already saved on this device).
+class FileRef {
+  const FileRef(this.path, this.name, this.kind, this.size);
+  final String path, name, kind;
+  final int size;
+  bool get viewable => kind == 'image' || kind == 'video' || kind == 'audio';
+  static FileRef? from(dynamic j) => j is Map ? FileRef(j['path'] as String? ?? '', j['name'] as String? ?? '', j['kind'] as String? ?? 'file', (j['size'] as num?)?.toInt() ?? 0) : null;
+}
+
 class Line {
-  Line(this.ts, this.who, this.col, this.text, this.sys);
+  Line(this.ts, this.who, this.col, this.text, this.sys, [this.file]);
   final int ts, col;
   final String who, text;
   final bool sys;
+  final FileRef? file;
+}
+
+/// One person in a group chat.
+class GMember {
+  GMember(this.pk, this.name, this.role, this.muted, this.online, this.friend);
+  final String pk, name, role;
+  final int muted; // unix seconds until, 0 = not timed out
+  final bool online, friend;
+  bool get isOwner => role == 'owner';
+  bool get isAdmin => role == 'admin' || role == 'owner';
+  bool get timedOut => muted > DateTime.now().millisecondsSinceEpoch ~/ 1000;
+}
+
+class Person {
+  Person(this.pk, this.name);
+  final String pk, name;
+}
+
+class Sched {
+  Sched(this.id, this.text, this.at);
+  final String id, text;
+  final int at;
+}
+
+/// The group chat that is open right now.
+class GroupInfo {
+  GroupInfo(this.gid, this.name, this.about, this.color, this.icon, this.shots, this.owner, this.role, this.legacy, this.members, this.banned);
+  final String gid, name, about, owner, role;
+  final int color, icon;
+  final bool shots, legacy;
+  final List<GMember> members;
+  final List<Person> banned;
+  bool get amOwner => role == 'owner';
+  bool get amAdmin => role == 'owner' || role == 'admin';
+  static GroupInfo? from(dynamic j) {
+    if (j is! Map) return null;
+    return GroupInfo(
+      j['gid'] as String? ?? '',
+      j['name'] as String? ?? '',
+      j['about'] as String? ?? '',
+      (j['color'] as num?)?.toInt() ?? 0,
+      (j['icon'] as num?)?.toInt() ?? 0,
+      j['shots'] as bool? ?? false,
+      j['owner'] as String? ?? '',
+      j['role'] as String? ?? 'member',
+      j['legacy'] as bool? ?? false,
+      [for (final m in (j['members'] as List? ?? [])) GMember(m['pk'], m['name'], m['role'], (m['muted'] as num?)?.toInt() ?? 0, m['online'] as bool? ?? false, m['friend'] as bool? ?? false)],
+      [for (final b in (j['banned'] as List? ?? [])) Person(b['pk'], b['name'])],
+    );
+  }
 }
 
 class Contact {
@@ -226,6 +286,10 @@ class Hush extends ChangeNotifier {
   List<Line> lines = [];
   List<Contact> contacts = [];
   List<Req> requests = [];
+  GroupInfo? group;
+  List<Sched> sched = [];
+  List<Person> blocked = [], ignored = [];
+  bool autoMedia = true;
 
   /// My own public key (the part of the invite before the @).
   String get myId => invite.length >= 64 ? invite.substring(0, 64) : '';
@@ -253,11 +317,16 @@ class Hush extends ChangeNotifier {
     tz = m['tz'] as int;
     chats = [
       for (final c in m['convos'] as List)
-        Chat(c['i'], c['title'], c['kind'], c['unread'], c['online'], c['last'], c['pk'] ?? '', c['ttl'] ?? 0)
+        Chat(c['i'], c['title'], c['kind'], c['unread'], c['online'], c['last'], c['pk'] ?? '', c['ttl'] ?? 0, (c['gcolor'] as num?)?.toInt() ?? 0, (c['gicon'] as num?)?.toInt() ?? 0)
     ];
     lines = [
-      for (final l in m['lines'] as List) Line(l['ts'], l['who'], l['col'], l['text'], l['sys'])
+      for (final l in m['lines'] as List) Line(l['ts'], l['who'], l['col'], l['text'], l['sys'], FileRef.from(l['file']))
     ];
+    group = GroupInfo.from(m['group']);
+    sched = [for (final s in (m['sched'] as List? ?? [])) Sched(s['id'] as String, s['text'] as String, (s['at'] as num).toInt())];
+    blocked = [for (final b in (m['blocked'] as List? ?? [])) Person(b['pk'], b['name'])];
+    ignored = [for (final b in (m['ignored'] as List? ?? [])) Person(b['pk'], b['name'])];
+    autoMedia = m['autoMedia'] as bool? ?? true;
     contacts = [for (final c in m['contacts'] as List) Contact(c['name'], c['fp'], c['pk'] ?? '', Prof.fromJson(c['profile']), c['state'] ?? 0)];
     requests = [for (final r in (m['requests'] as List? ?? [])) Req(r['n'], r['pk'], r['fp'], Prof.fromJson(r['profile']))];
     me = Prof.fromJson(m['me']);
@@ -301,7 +370,28 @@ class Hush extends ChangeNotifier {
     submit('/pset ${jsonEncode(m)}');
   }
 
-  /// slot: av (picture), bn (banner), ef (video effect), wp (wallpaper), dc (custom decoration). null path clears it.
+  // ---- people
+  void block(String pk) => submit('/block $pk');
+  void unblock(String pk) => submit('/unblock $pk');
+  void ignore(String pk) => submit('/ignore $pk');
+  void unignore(String pk) => submit('/unignore $pk');
+  void unfriend(String pk) => submit('/unfriend $pk');
+
+  // ---- groups
+  void leaveGroup() => submit('/gleave');
+  void groupSet(String field, String value) => submit('/gset $field $value');
+  void kick(String pk) => submit('/gkick $pk');
+  void ban(String pk) => submit('/gban $pk');
+  void unban(String pk) => submit('/gunban $pk');
+  void timeout(String pk, int minutes) => submit('/gtimeout $pk $minutes');
+  void setAdmin(String pk, bool on) => submit('/gadmin $pk ${on ? 'on' : 'off'}');
+  void giveOwner(String pk) => submit('/gowner $pk');
+  void setShots(bool on) => submit('/gshots ${on ? 'on' : 'off'}');
+  void schedule(DateTime at, String text) => submit('/schedule ${at.millisecondsSinceEpoch ~/ 1000} $text');
+  void unschedule(String id) => submit('/unschedule $id');
+  void setAutoMedia(bool on) => submit('/automedia ${on ? 'on' : 'off'}');
+
+  /// slot: av (picture), bn (banner), ef (video effect), wp (wallpaper). null path clears it.
   void setMedia(String slot, String? path) => submit('/pmedia $slot ${path ?? '-'}');
 
   /// Auto-delete timer for a chat (0 = keep forever).

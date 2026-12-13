@@ -8,6 +8,7 @@ import 'auth.dart';
 import 'home.dart';
 import 'lock.dart';
 import 'theme.dart';
+import 'wallpaper.dart';
 import 'widgets.dart';
 
 Future<void> main() async {
@@ -22,20 +23,31 @@ class HushApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return ValueListenableBuilder<HushTheme>(
-      valueListenable: Account.theme,
-      builder: (_, t, __) => MaterialApp(
-        title: 'Hush',
-        debugShowCheckedModeBanner: false,
-        navigatorKey: navKey,
-        theme: t.build(),
-        builder: (_, child) {
-          final shell = AppShell(navKey: navKey, child: child ?? const SizedBox());
-          if (t.glass == GlassKind.none) return shell;
-          return GlassScope(kind: t.glass, child: Stack(children: [Positioned.fill(child: GlassBackground(theme: t)), shell]));
-        },
-        home: const Splash(),
-      ),
+    // theme, wallpaper and text-size changes all redraw the whole app
+    return ListenableBuilder(
+      listenable: Listenable.merge([Account.theme, Account.look, Walls.rev]),
+      builder: (_, __) {
+        final t = Account.theme.value;
+        final wall = Walls.app();
+        return MaterialApp(
+          title: 'Hush',
+          debugShowCheckedModeBanner: false,
+          navigatorKey: navKey,
+          theme: t.build(wall: wall.active),
+          builder: (ctx, child) {
+            final scaled = MediaQuery(
+              data: MediaQuery.of(ctx).copyWith(textScaler: TextScaler.linear(Account.textScale)),
+              child: AppShell(navKey: navKey, child: child ?? const SizedBox()),
+            );
+            final bg = wall.active
+                ? WallpaperLayer(wall)
+                : (t.glass == GlassKind.none ? null : GlassBackground(theme: t));
+            final body = bg == null ? scaled : Stack(children: [Positioned.fill(child: bg), scaled]);
+            return t.glass == GlassKind.none ? body : GlassScope(kind: t.glass, child: body);
+          },
+          home: const Splash(),
+        );
+      },
     );
   }
 }

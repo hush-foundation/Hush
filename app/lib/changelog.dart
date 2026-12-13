@@ -11,6 +11,24 @@ class Release {
 
 /// Newest first.
 const releases = <Release>[
+  Release('0.6.0', 'Dec 2026', 'Groups, people and a lot of looks', [
+    'Avatar decorations fixed. Custom uploads are gone (GIFs cannot be see-through); there are now 28 built-in animated ones, from fire and lightning to bunny ears and a laurel wreath',
+    'A video effect now plays once over your whole profile card, then fades away. Tap the card to see it again',
+    'Unfriend, block or ignore anyone. Blocked and ignored people are listed in Settings',
+    'Leave a group chat any time. Owners hand the group to someone else first',
+    'Group chats now have an owner, admins and a group profile (name, about, colour, icon)',
+    'Owners and admins can kick, ban and timeout members. Owners can make admins and hand over the group',
+    'Screenshot blocker: the owner can switch it on for the whole group (Android and Windows)',
+    'Scheduled messages in group chats: hold the send button, or use the chat menu',
+    'Pictures, videos and sounds from friends and group members open right in the chat. No accept step. Pictures you send have their location data removed',
+    'Your backup copy refreshes every 30 seconds when something changed',
+    'App wallpaper, wallpaper for all chats, and a wallpaper for each chat',
+    'Make your own theme: colour, light, dark or black, solid, frosted or liquid, roundness and font',
+    'Custom app icons (Android), text size, bubble shape and colour, reduce motion',
+    '14 more name fonts and 8 more name effects, 20 and 13 in total',
+    'You now choose your name when you sign up, and are asked for one if your account has none',
+    'Communities (servers with channels and roles) are coming in 0.7',
+  ]),
   Release('0.5.8', 'Dec 2026', 'Decorations fixed', [
     'Your own decoration must have a transparent background; solid ones are refused with a clear message instead of covering your picture',
     'Built-in decorations no longer use blur filters, so they draw the same on every phone',

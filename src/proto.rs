@@ -40,6 +40,8 @@ pub struct GroupInv {
     pub key: [u8; 32],
     pub star_host: Option<[u8; 32]>,
     pub members: Vec<([u8; 32], Option<String>)>,
+    /// Who owns the group (None for groups made before 0.6).
+    pub owner: Option<[u8; 32]>,
 }
 
 /// Frames exchanged over a direct, Noise-secured peer link.
@@ -61,6 +63,33 @@ pub enum Peer {
     /// Ask for one profile picture / banner / effect by hash.
     PGet { hash: [u8; 32] },
     PData { hash: [u8; 32], idx: u32, last: bool, data: Vec<u8> },
+    /// A group's owner or an admin sends the current state of the group to a member.
+    GroupSync(GroupState),
+    /// You were removed from a group (`ban`: and may not come back).
+    Kicked { gid: [u8; 16], ban: bool },
+    /// The sender ended the friendship.
+    Unfriend,
+}
+
+/// Everything a member needs to follow a group after it changed. Sent only by the owner or an admin,
+/// directly over their authenticated link, so receivers know who it came from.
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct GroupState {
+    pub gid: [u8; 16],
+    pub epoch: u32,
+    pub key: [u8; 32],
+    pub name: String,
+    pub about: String,
+    pub color: u32,
+    pub icon: u8,
+    pub shots: bool,
+    pub owner: [u8; 32],
+    pub admins: Vec<[u8; 32]>,
+    pub members: Vec<([u8; 32], Option<String>)>,
+    /// People taken out of the group by this update.
+    pub removed: Vec<[u8; 32]>,
+    pub banned: Vec<[u8; 32]>,
+    pub muted: Vec<([u8; 32], u64)>,
 }
 
 pub const MAX_NAME: usize = 32;
@@ -99,8 +128,8 @@ pub struct Profile {
 
 impl Profile {
     /// All media slots, in a fixed order.
-    pub fn refs(&self) -> [&Option<MediaRef>; 5] {
-        [&self.av, &self.bn, &self.ef, &self.wp, &self.dc]
+    pub fn refs(&self) -> [&Option<MediaRef>; 4] {
+        [&self.av, &self.bn, &self.ef, &self.wp]
     }
 
     /// Text-only version: what strangers and pending friends may see.
@@ -120,15 +149,17 @@ impl Profile {
         if self.color != 0 {
             self.color |= 0xFF00_0000;
         }
-        if self.font > 8 {
+        if self.font > 63 {
             self.font = 0;
         }
-        if self.fx > 8 {
+        if self.fx > 31 {
             self.fx = 0;
         }
-        if self.deco > 24 {
+        if self.deco > 63 {
             self.deco = 0;
         }
+        // custom decoration uploads were removed in 0.6: they cannot have see-through backgrounds reliably
+        self.dc = None;
         if self.ptheme > 24 {
             self.ptheme = 0;
         }
@@ -151,6 +182,31 @@ impl Profile {
     }
 }
 
+impl GroupState {
+    /// Everything from the wire is untrusted.
+    pub fn sanitize(&mut self) {
+        use crate::util::clean;
+        self.name = clean(&self.name).chars().take(MAX_NAME).collect();
+        self.about = clean(&self.about).chars().take(MAX_BIO).collect();
+        if self.color != 0 {
+            self.color |= 0xFF00_0000;
+        }
+        if self.icon > 63 {
+            self.icon = 0;
+        }
+        self.admins.truncate(64);
+        self.members.truncate(256);
+        self.removed.truncate(256);
+        self.banned.truncate(512);
+        self.muted.truncate(256);
+        for m in &mut self.members {
+            if matches!(&m.1, Some(a) if a.len() >= 200) {
+                m.1 = None;
+            }
+        }
+    }
+}
+
 /// What lives inside a group/channel blob after decryption.
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub enum Kind {
@@ -159,6 +215,8 @@ pub enum Kind {
     Get { fid: [u8; 16], to: [u8; 32] },
     Chunk(Chunk),
     Member { pk: [u8; 32], addr: Option<String> },
+    /// The sender left the group.
+    Leave,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]

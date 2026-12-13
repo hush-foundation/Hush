@@ -1,9 +1,11 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart' show MethodChannel;
 import 'package:flutter_foreground_task/flutter_foreground_task.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:local_auth/local_auth.dart';
@@ -37,7 +39,8 @@ class Account {
     tmp = await getTemporaryDirectory();
     wipeFx();
     prefs = await SharedPreferences.getInstance();
-    theme.value = themeById(prefs.getString('theme'));
+    final tid = prefs.getString('theme');
+    theme.value = tid == 'custom' ? customTheme() : themeById(tid);
     try {
       meta = jsonDecode(await File(p.join(dir.path, 'account.json')).readAsString()) as Map<String, dynamic>;
     } catch (_) {}
@@ -73,6 +76,68 @@ class Account {
     await prefs.setString('theme', t.id);
   }
 
+  // ---- your own theme (colour, light/dark, glass, corner roundness, font)
+  static HushTheme customTheme() {
+    Map<String, dynamic> j = {};
+    try {
+      j = jsonDecode(prefs.getString('ct') ?? '{}') as Map<String, dynamic>;
+    } catch (_) {}
+    final g = GlassKind.values[((j['glass'] as num?)?.toInt() ?? 0).clamp(0, GlassKind.values.length - 1)];
+    return HushTheme(
+      'custom',
+      'Your theme',
+      Color((j['seed'] as num?)?.toInt() ?? 0xFFFFB02E),
+      j['dark'] == false ? Brightness.light : Brightness.dark,
+      amoled: j['amoled'] == true,
+      glass: g,
+      group: g == GlassKind.none ? 'Classic' : (g == GlassKind.frosted ? 'Frosted glass' : 'Liquid glass'),
+      radius: ((j['radius'] as num?)?.toDouble() ?? 16).clamp(4.0, 32.0),
+      font: j['font'] as String?,
+    );
+  }
+
+  static Future<void> saveCustomTheme({required int seed, required bool dark, required bool amoled, required int glass, required double radius, String? font}) async {
+    await prefs.setString('ct', jsonEncode({'seed': seed, 'dark': dark, 'amoled': amoled, 'glass': glass, 'radius': radius, 'font': font}));
+    await setTheme(customTheme());
+  }
+
+  // ---- extra looks and comforts (this device only)
+  static final look = ValueNotifier<int>(0);
+  static double get textScale => (prefs.getDouble('textScale') ?? 1.0).clamp(.8, 1.4);
+  static int get bubbleShape => prefs.getInt('bubble') ?? 0; // 0 round, 1 soft, 2 square
+  static bool get showTimes => prefs.getBool('showTime') ?? true;
+  static bool get enterSends => prefs.getBool('enterSends') ?? true; // desktop: Enter sends, Shift+Enter is a new line
+  static bool get reduceMotion => prefs.getBool('reduceMotion') ?? false;
+  static int get myBubble => prefs.getInt('myBubble') ?? 0; // your own bubble colour (0 = from the theme)
+  static String get appIcon => prefs.getString('icon') ?? 'default';
+
+  static Future<void> setLook(String key, Object v) async {
+    if (v is bool) {
+      await prefs.setBool(key, v);
+    } else if (v is int) {
+      await prefs.setInt(key, v);
+    } else if (v is double) {
+      await prefs.setDouble(key, v);
+    } else if (v is String) {
+      await prefs.setString(key, v);
+    }
+    look.value++;
+  }
+
+  static const _native = MethodChannel('app.hush/native');
+
+  /// Android only: change the launcher icon. Returns an error text or null.
+  static Future<String?> setAppIcon(String key) async {
+    if (!Platform.isAndroid) return 'App icons can only be changed on Android.';
+    try {
+      await _native.invokeMethod<void>('setIcon', key);
+      await setLook('icon', key);
+      return null;
+    } catch (e) {
+      return 'Could not change the icon on this phone.';
+    }
+  }
+
   // ---- network settings (applied at next sign-in)
   static int get torMode => prefs.getInt('tor') ?? (Platform.isIOS ? 0 : 1); // 0 off, 1 built-in (bundled Arti), 2 external SOCKS
   static bool get host => prefs.getBool('host') ?? true; // publish an onion address so friends can reach you
@@ -90,7 +155,7 @@ class Account {
     session = Hush(path, r['id'] as String);
     master = pass;
     activeHome = path;
-    autoBackup();
+    startBackupLoop();
     locked.value = false;
     if (bg) keepAlive(true);
     return null;
@@ -123,15 +188,79 @@ class Account {
     }
   }
 
-  /// Desktop: keep a copy in Documents/Hush so a reinstall never loses your data.
-  static Future<void> autoBackup() async {
-    if (!desktop || isDecoy) return;
+  // ---- automatic backup copy: refreshed every 30 seconds, but only when something changed
+  static Timer? _bk;
+  static String _bkSig = '';
+  static bool _bkBusy = false;
+  static bool get autoBackupOn => prefs.getBool('autoBackup') ?? true;
+
+  /// Where the automatic copy is kept, in words.
+  static String get autoBackupWhere => desktop ? 'Documents/Hush/Hush-backup.hbk' : 'Downloads/Hush/Hush-backup.hbk';
+  static int get lastBackup => prefs.getInt('lastBackup') ?? 0;
+
+  /// Cheap fingerprint of your data on disk, so unchanged data is not packed again.
+  static String _sig() {
     try {
-      final docs = await getApplicationDocumentsDirectory();
-      final d = Directory(p.join(docs.path, 'Hush'));
-      await d.create(recursive: true);
-      await Native.backup(activeHome ?? home, p.join(d.path, 'Hush-backup.hbk'));
-    } catch (_) {}
+      final h = activeHome ?? home;
+      final sb = StringBuffer();
+      for (final n in ['vault.bin', 'history.bin']) {
+        final f = File(p.join(h, n));
+        if (f.existsSync()) sb.write('$n${f.lengthSync()}${f.lastModifiedSync().millisecondsSinceEpoch};');
+      }
+      final md = Directory(p.join(h, 'media'));
+      if (md.existsSync()) sb.write('m${md.listSync().length}');
+      return sb.toString();
+    } catch (_) {
+      return '';
+    }
+  }
+
+  static void startBackupLoop() {
+    _bk?.cancel();
+    _bkSig = '';
+    if (isDecoy) return;
+    _bk = Timer.periodic(const Duration(seconds: 30), (_) => autoBackup());
+    autoBackup();
+  }
+
+  static void stopBackupLoop() {
+    _bk?.cancel();
+    _bk = null;
+  }
+
+  /// Write the backup copy now (desktop: Documents/Hush, Android: Downloads/Hush). Returns an error text or null.
+  static Future<String?> autoBackup({bool force = false}) async {
+    if (isDecoy || !autoBackupOn || _bkBusy || !(desktop || Platform.isAndroid)) return null;
+    _bkBusy = true;
+    try {
+      final sig = _sig();
+      if (!force && sig == _bkSig) return null;
+      if (desktop) {
+        final docs = await getApplicationDocumentsDirectory();
+        final d = Directory(p.join(docs.path, 'Hush'));
+        await d.create(recursive: true);
+        final r = await Native.backup(activeHome ?? home, p.join(d.path, 'Hush-backup.hbk'));
+        if (r['ok'] != true) return (r['error'] ?? 'backup failed').toString();
+      } else {
+        final f = File(p.join(tmp.path, 'Hush-autobackup.hbk'));
+        try {
+          final r = await Native.backup(activeHome ?? home, f.path);
+          if (r['ok'] != true) return (r['error'] ?? 'backup failed').toString();
+          await _native.invokeMethod<String>('saveBackup', f.path);
+        } finally {
+          try {
+            f.deleteSync();
+          } catch (_) {}
+        }
+      }
+      _bkSig = sig;
+      await prefs.setInt('lastBackup', DateTime.now().millisecondsSinceEpoch);
+      return null;
+    } catch (e) {
+      return 'Backup failed: $e';
+    } finally {
+      _bkBusy = false;
+    }
   }
 
   /// Put a backup file back on this (empty) device. Sign in with the same email and password afterwards.
@@ -151,7 +280,8 @@ class Account {
   }
 
   static void signOut() {
-    autoBackup();
+    stopBackupLoop();
+    autoBackup(force: true);
     keepAlive(false);
     locked.value = false;
     wipeFx();

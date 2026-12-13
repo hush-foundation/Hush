@@ -8,6 +8,8 @@ import 'home.dart';
 import 'profile.dart';
 import 'theme.dart';
 import 'changelog.dart';
+import 'look.dart';
+import 'people.dart';
 import 'themes_page.dart';
 import 'updater.dart';
 import 'version.dart';
@@ -178,17 +180,56 @@ class _SettingsPageState extends State<SettingsPage> {
               if (!widget.welcome) ...[
                 head('Appearance'),
                 Card(
-                  child: ListTile(
-                    leading: CircleAvatar(backgroundColor: cur.seed, radius: 14),
-                    title: const Text('Themes'),
-                    subtitle: Text('${cur.name}. Classic, frosted glass and liquid glass'),
-                    trailing: const Icon(Icons.chevron_right),
-                    onTap: () async {
-                      await Navigator.of(context).push(MaterialPageRoute(builder: (_) => const ThemesPage()));
-                      if (mounted) setState(() {});
-                    },
-                  ),
+                  child: Column(children: [
+                    ListTile(
+                      leading: CircleAvatar(backgroundColor: cur.seed, radius: 14),
+                      title: const Text('Customize'),
+                      subtitle: Text('${cur.name}. Themes, wallpapers, text size, bubbles, app icon'),
+                      trailing: const Icon(Icons.chevron_right),
+                      onTap: () async {
+                        await Navigator.of(context).push(MaterialPageRoute(builder: (_) => const LookPage()));
+                        if (mounted) setState(() {});
+                      },
+                    ),
+                    ListTile(
+                      leading: const Icon(Icons.palette_outlined),
+                      title: const Text('Themes'),
+                      subtitle: const Text('Classic, frosted glass and liquid glass'),
+                      trailing: const Icon(Icons.chevron_right),
+                      onTap: () async {
+                        await Navigator.of(context).push(MaterialPageRoute(builder: (_) => const ThemesPage()));
+                        if (mounted) setState(() {});
+                      },
+                    ),
+                  ]),
                 ),
+                if (h != null) ...[
+                  head('People and chats'),
+                  Card(
+                    child: Column(children: [
+                      ListTile(
+                        leading: const Icon(Icons.block),
+                        title: const Text('Blocked and ignored'),
+                        subtitle: Text('${h.blocked.length} blocked, ${h.ignored.length} ignored'),
+                        trailing: const Icon(Icons.chevron_right),
+                        onTap: () async {
+                          await Navigator.of(context).push(MaterialPageRoute(builder: (_) => PrivacyPage(h: h)));
+                          if (mounted) setState(() {});
+                        },
+                      ),
+                      SwitchListTile(
+                        secondary: const Icon(Icons.photo_library_outlined),
+                        title: const Text('Show pictures, videos and sounds right away'),
+                        subtitle: const Text('From friends and group members. They are checked first and saved encrypted. Turn off to download each one yourself'),
+                        value: h.autoMedia,
+                        onChanged: (v) {
+                          h.setAutoMedia(v);
+                          setState(() {});
+                        },
+                      ),
+                    ]),
+                  ),
+                ],
                 head('Convenience'),
                 Card(
                   child: Column(children: [
@@ -285,6 +326,19 @@ class _SettingsPageState extends State<SettingsPage> {
                       Navigator.of(context).pop();
                       Account.lockNow();
                     }),
+                    SwitchListTile(
+                      secondary: const Icon(Icons.cloud_sync_outlined),
+                      title: const Text('Keep a backup copy up to date'),
+                      subtitle: Text(Account.desktop || Platform.isAndroid ? 'Refreshed every 30 seconds when something changes. Saved to ${Account.autoBackupWhere}. It stays encrypted and needs your sign-in to open' : 'Not available on this device'),
+                      value: Account.autoBackupOn && (Account.desktop || Platform.isAndroid),
+                      onChanged: Account.desktop || Platform.isAndroid
+                          ? (v) async {
+                              await Account.prefs.setBool('autoBackup', v);
+                              if (v) Account.startBackupLoop();
+                              setState(() {});
+                            }
+                          : null,
+                    ),
                     ListTile(
                       leading: const Icon(Icons.cloud_download_outlined),
                       title: const Text('Back up my data'),

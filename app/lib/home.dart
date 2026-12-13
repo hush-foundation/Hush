@@ -7,11 +7,17 @@ import 'account.dart';
 import 'auth.dart';
 import 'core.dart';
 import 'commands.dart';
+import 'group_ui.dart';
+import 'guard.dart';
+import 'look.dart';
+import 'media_view.dart';
+import 'people.dart';
 import 'profile.dart';
 import 'settings.dart';
 import 'shell.dart';
 import 'themes_page.dart';
 import 'updater.dart';
+import 'wallpaper.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
@@ -32,6 +38,7 @@ class _HomePageState extends State<HomePage> {
     if (widget.firstRun) {
       WidgetsBinding.instance.addPostFrameCallback((_) => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const SettingsPage(welcome: true))));
     }
+    ensureName(context, h);
     // look for a new version a few seconds after start, once Tor has had time to come up
     Future<void>.delayed(const Duration(seconds: 4), () {
       if (mounted) Updater.checkAndPrompt(context, h);
@@ -151,7 +158,7 @@ class _ChatListState extends State<ChatList> {
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
             decoration: BoxDecoration(color: cs.primary.withOpacity(.14), borderRadius: BorderRadius.circular(20), border: Border.all(color: cs.primary.withOpacity(.4)), boxShadow: glow(cs.primary, blur: 10, a: .2)),
-            child: Text('BETA 0.5.8', style: Theme.of(context).textTheme.labelSmall?.copyWith(color: cs.primary, fontWeight: FontWeight.w700, letterSpacing: .8, fontSize: 9)),
+            child: Text('BETA 0.6.0', style: Theme.of(context).textTheme.labelSmall?.copyWith(color: cs.primary, fontWeight: FontWeight.w700, letterSpacing: .8, fontSize: 9)),
           ),
           const Spacer(),
           IconButton(
@@ -305,6 +312,42 @@ class _ChatViewState extends State<ChatView> {
         Navigator.of(context).push(MaterialPageRoute(builder: (_) => ProfileEditor(h: h)));
       case 'themes':
         Navigator.of(context).push(MaterialPageRoute(builder: (_) => const ThemesPage()));
+      case 'customize':
+        Navigator.of(context).push(MaterialPageRoute(builder: (_) => const LookPage()));
+      case 'schedule':
+        scheduleMessage(context, h);
+      case 'group_info':
+        Navigator.of(context).push(MaterialPageRoute(builder: (_) => GroupPage(h: h)));
+      case 'wallpaper':
+        Navigator.of(context).push(MaterialPageRoute(builder: (_) => WallpaperPage(scope: _wallKey(chat), title: 'Wallpaper for this chat')));
+      case 'person':
+        showPersonActions(context, h, pk: chat.pk, name: chat.name, friend: true);
+      case 'leave':
+        final g = h.group;
+        if (g != null) leaveGroupFlow(context, h, g);
+    }
+  }
+
+  /// Key a chat's own wallpaper is saved under.
+  String _wallKey(Chat c) {
+    if (c.kind == 'dm' && c.pk.isNotEmpty) return c.pk;
+    if (c.kind == 'group' && h.group != null) return h.group!.gid;
+    return c.name.replaceAll(RegExp(r'[^A-Za-z0-9]'), '_');
+  }
+
+  void _moreAction(String a, Chat chat) {
+    switch (a) {
+      case 'ginfo':
+        Navigator.of(context).push(MaterialPageRoute(builder: (_) => GroupPage(h: h)));
+      case 'sched':
+        scheduleMessage(context, h, initial: _ctl.text.trim());
+      case 'wall':
+        Navigator.of(context).push(MaterialPageRoute(builder: (_) => WallpaperPage(scope: _wallKey(chat), title: 'Wallpaper for this chat')));
+      case 'person':
+        showPersonActions(context, h, pk: chat.pk, name: chat.name, friend: true);
+      case 'leave':
+        final g = h.group;
+        if (g != null) leaveGroupFlow(context, h, g);
     }
   }
 
@@ -345,6 +388,7 @@ class _ChatViewState extends State<ChatView> {
 
   @override
   void dispose() {
+    ScreenGuard.release(this);
     _ctl.dispose();
     _focus.dispose();
     super.dispose();
@@ -353,12 +397,20 @@ class _ChatViewState extends State<ChatView> {
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: h,
+      listenable: Listenable.merge([h, Account.look, Walls.rev]),
       builder: (context, _) {
         final cs = Theme.of(context).colorScheme;
         final chat = h.chats.isEmpty ? null : h.chats[h.cur.clamp(0, h.chats.length - 1)];
         if (chat == null) return const SizedBox();
-        return Column(children: [
+        final g = chat.kind == 'group' ? h.group : null;
+        final shots = g?.shots == true;
+        WidgetsBinding.instance.addPostFrameCallback((_) => ScreenGuard.want(this, shots));
+        final mine = g?.members.where((m) => m.pk == h.myId).toList();
+        final mutedUntil = (mine != null && mine.isNotEmpty && mine.first.timedOut) ? mine.first.muted : 0;
+        final wall = Walls.chat(_wallKey(chat));
+        return Stack(children: [
+          if (wall.active) Positioned.fill(child: WallpaperLayer(wall)),
+          Column(children: [
           _bar(context, chat, cs),
           Expanded(child: _messages(context, chat)),
           if (!chat.isHome)
@@ -376,9 +428,22 @@ class _ChatViewState extends State<ChatView> {
                 );
               },
             ),
-          if (!chat.isHome) _composer(context, chat, cs),
+          if (!chat.isHome && mutedUntil > 0) _timedOut(context, mutedUntil, cs),
+          if (!chat.isHome && mutedUntil == 0) _composer(context, chat, cs),
+        ]),
         ]);
       },
+    );
+  }
+
+  Widget _timedOut(BuildContext context, int until, ColorScheme cs) {
+    final d = DateTime.fromMillisecondsSinceEpoch(until * 1000);
+    final t = '${d.hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')}';
+    return Container(
+      margin: const EdgeInsets.fromLTRB(10, 4, 10, 10),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(color: cs.errorContainer, borderRadius: BorderRadius.circular(18)),
+      child: Row(children: [Icon(Icons.timer_off_outlined, color: cs.onErrorContainer), const SizedBox(width: 10), Expanded(child: Text('An admin timed you out. You can write again at $t (${d.day}/${d.month}).', style: TextStyle(color: cs.onErrorContainer)))]),
     );
   }
 
@@ -386,9 +451,10 @@ class _ChatViewState extends State<ChatView> {
 
   Widget _bar(BuildContext context, Chat chat, ColorScheme cs) {
     final contact = chat.kind == 'dm' ? h.contactByPk(chat.pk) : null;
-    final sub = chat.kind == 'dm' ? (chat.online ? 'online · end-to-end encrypted' : 'offline') : (chat.isHome ? 'status & invites' : 'end-to-end encrypted');
+    final gi = chat.kind == 'group' ? h.group : null;
+    final sub = chat.kind == 'dm' ? (chat.online ? 'online · end-to-end encrypted' : 'offline') : (chat.isHome ? 'status & invites' : (gi != null ? '${gi.members.length} members · end-to-end encrypted${gi.shots ? ' · screenshots blocked' : ''}' : 'end-to-end encrypted'));
     final subtitle = chat.ttl > 0 ? '$sub · disappearing' : sub;
-    final accent = contact?.prof.accent ?? cs.primary;
+    final accent = contact?.prof.accent ?? (chat.kind == 'group' && chat.gcolor != 0 ? Color(chat.gcolor) : cs.primary);
     return GlassBox(radius: 0, child: Stack(children: [
       Positioned.fill(
         child: ClipRect(
@@ -409,11 +475,13 @@ class _ChatViewState extends State<ChatView> {
           Expanded(
             child: InkWell(
               borderRadius: BorderRadius.circular(14),
-              onTap: contact == null ? null : () => showProfile(context, h, contact: contact, online: chat.online),
+              onTap: contact != null ? () => showProfile(context, h, contact: contact, online: chat.online) : (chat.kind == 'group' ? () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => GroupPage(h: h))) : null),
               child: Padding(
                 padding: const EdgeInsets.symmetric(vertical: 2, horizontal: 4),
                 child: Row(children: [
-                  ProfAvatar(name: chat.name, prof: contact?.prof, size: 38, online: chat.kind == 'dm' ? chat.online : null, icon: chat.isHome ? Icons.wb_sunny_outlined : (chat.kind == 'chan' ? Icons.tag : (chat.kind == 'group' ? Icons.groups_2_outlined : null))),
+                  chat.kind == 'group'
+                      ? GroupAvatar(color: chat.gcolor, icon: chat.gicon, size: 38)
+                      : ProfAvatar(name: chat.name, prof: contact?.prof, size: 38, online: chat.kind == 'dm' ? chat.online : null, icon: chat.isHome ? Icons.wb_sunny_outlined : (chat.kind == 'chan' ? Icons.tag : null)),
                   const SizedBox(width: 12),
                   Expanded(
                     child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -434,6 +502,18 @@ class _ChatViewState extends State<ChatView> {
               icon: Icon(chat.ttl > 0 ? Icons.timer : Icons.timer_outlined, color: chat.ttl > 0 ? cs.primary : null),
               onSelected: (s) => h.setTtl(chat.i, s),
               itemBuilder: (_) => [for (final t in _ttls) CheckedPopupMenuItem(value: t.$1, checked: chat.ttl == t.$1, child: Text(t.$2))],
+            ),
+          if (!chat.isHome)
+            PopupMenuButton<String>(
+              tooltip: 'More',
+              onSelected: (a) => _moreAction(a, chat),
+              itemBuilder: (_) => [
+                if (chat.kind == 'group') const PopupMenuItem(value: 'ginfo', child: ListTile(leading: Icon(Icons.info_outline), title: Text('Group info'), contentPadding: EdgeInsets.zero)),
+                if (chat.kind == 'group') const PopupMenuItem(value: 'sched', child: ListTile(leading: Icon(Icons.schedule_send_outlined), title: Text('Schedule a message'), contentPadding: EdgeInsets.zero)),
+                if (chat.kind == 'dm') const PopupMenuItem(value: 'person', child: ListTile(leading: Icon(Icons.shield_outlined), title: Text('Block, ignore, unfriend'), contentPadding: EdgeInsets.zero)),
+                const PopupMenuItem(value: 'wall', child: ListTile(leading: Icon(Icons.wallpaper_outlined), title: Text('Chat wallpaper'), contentPadding: EdgeInsets.zero)),
+                if (chat.kind == 'group') const PopupMenuItem(value: 'leave', child: ListTile(leading: Icon(Icons.exit_to_app), title: Text('Leave group'), contentPadding: EdgeInsets.zero)),
+              ],
             ),
           IconButton(tooltip: 'My invite', icon: const Icon(Icons.qr_code_2), onPressed: () => showInvite(context, h)),
         ]),
@@ -505,7 +585,7 @@ class _ChatViewState extends State<ChatView> {
             Text(dm ? 'Say hi to ${chat.name}' : 'Nothing here yet', style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w700)),
             const SizedBox(height: 8),
             Text(
-              dm && !chat.online ? 'They are offline. Tap Connect, and messages go through once you are both online.' : 'Messages are end-to-end encrypted and travel over Tor. Type / to see every command.',
+              dm && !chat.online ? 'They are offline. Tap Connect, and messages go through once you are both online.' : 'Messages are end-to-end encrypted and travel over Tor. Type / for quick actions.',
               textAlign: TextAlign.center,
               style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: cs.onSurfaceVariant),
             ),
@@ -546,7 +626,8 @@ class _ChatViewState extends State<ChatView> {
 
   Widget _sys(BuildContext context, Line m, ColorScheme cs) {
     final get = RegExp(r'/get (\d+)').firstMatch(m.text);
-    final text = get == null ? m.text : m.text.replaceAll(RegExp(r'\s*—?\s*/get \d+'), '');
+    final join = RegExp(r'/gjoin (\d+)').firstMatch(m.text);
+    final text = m.text.replaceAll(RegExp(r'\s*—?\s*/(get|gjoin) \d+'), '');
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 6),
       child: Center(
@@ -557,6 +638,7 @@ class _ChatViewState extends State<ChatView> {
           child: Column(mainAxisSize: MainAxisSize.min, children: [
             SelectableText(text, textAlign: TextAlign.center, style: Theme.of(context).textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant)),
             if (get != null) Padding(padding: const EdgeInsets.only(top: 6), child: FilledButton.tonalIcon(style: FilledButton.styleFrom(minimumSize: const Size(0, 38)), onPressed: () => h.submit('/get ${get.group(1)}'), icon: const Icon(Icons.download), label: const Text('Download'))),
+            if (join != null) Padding(padding: const EdgeInsets.only(top: 6), child: FilledButton.tonalIcon(style: FilledButton.styleFrom(minimumSize: const Size(0, 38)), onPressed: () => h.submit('/gjoin ${join.group(1)}'), icon: const Icon(Icons.login), label: const Text('Join group'))),
           ]),
         ),
       ),
@@ -568,19 +650,24 @@ class _ChatViewState extends State<ChatView> {
     final contact = me ? null : h.contactByName(m.who);
     final prof = me ? h.me : contact?.prof;
     final nick = me ? cs.primary : (prof?.accent ?? nickColor(m.who, cs));
-    final r = const Radius.circular(18), s = const Radius.circular(5);
+    final br = bubbleRadius();
+    final r = Radius.circular(br), s = Radius.circular(br < 5 ? br : 5);
+    final mineCol = Account.myBubble == 0 ? null : Color(Account.myBubble);
+    final bg = me ? (mineCol ?? cs.primaryContainer) : cs.surfaceContainerHigh;
+    final fg = me ? (mineCol == null ? cs.onPrimaryContainer : (ThemeData.estimateBrightnessForColor(mineCol) == Brightness.dark ? Colors.white : Colors.black87)) : cs.onSurface;
+    final media = m.file != null && m.file!.viewable;
     final bubble = Container(
       constraints: const BoxConstraints(maxWidth: 520),
-      padding: const EdgeInsets.fromLTRB(14, 8, 14, 8),
+      padding: media ? const EdgeInsets.fromLTRB(6, 6, 6, 6) : const EdgeInsets.fromLTRB(14, 8, 14, 8),
       decoration: BoxDecoration(
-        color: me ? cs.primaryContainer : cs.surfaceContainerHigh,
+        color: bg,
         borderRadius: BorderRadius.only(topLeft: r, topRight: r, bottomLeft: me ? r : (grouped ? r : s), bottomRight: me ? (grouped ? r : s) : r),
-        boxShadow: me ? glow(cs.primary, blur: 14, a: .10) : null,
+        boxShadow: me ? glow(mineCol ?? cs.primary, blur: 14, a: .10) : null,
       ),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        if (!me && !grouped) FxText(m.who, prof: prof, fallbackColor: nick, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
-        SelectableText(m.text, style: TextStyle(color: me ? cs.onPrimaryContainer : cs.onSurface, height: 1.3)),
-        Align(alignment: Alignment.centerRight, child: Text(_time(m.ts), style: TextStyle(fontSize: 10, color: (me ? cs.onPrimaryContainer : cs.onSurfaceVariant).withOpacity(0.7)))),
+        if (!me && !grouped) Padding(padding: media ? const EdgeInsets.fromLTRB(8, 2, 8, 4) : EdgeInsets.zero, child: FxText(m.who, prof: prof, fallbackColor: nick, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13))),
+        if (media) ChatMedia(m.file!, ink: fg) else SelectableText(m.text, style: TextStyle(color: fg, height: 1.3)),
+        if (Account.showTimes) Align(alignment: Alignment.centerRight, child: Padding(padding: media ? const EdgeInsets.fromLTRB(8, 4, 8, 2) : EdgeInsets.zero, child: Text(_time(m.ts), style: TextStyle(fontSize: 10, color: (me ? fg : cs.onSurfaceVariant).withOpacity(0.7))))),
       ]),
     );
     final showAv = !me && chat.kind != 'dm';
@@ -600,7 +687,7 @@ class _ChatViewState extends State<ChatView> {
     return Padding(
       padding: const EdgeInsets.fromLTRB(10, 4, 10, 10),
       child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
-        IconButton.filledTonal(tooltip: 'Send file (EFSSS)', onPressed: _attach, icon: const Icon(Icons.attach_file)),
+        IconButton.filledTonal(tooltip: 'Send a picture, video, sound or file', onPressed: _attach, icon: const Icon(Icons.attach_file)),
         const SizedBox(width: 8),
         Expanded(
           child: Focus(
@@ -625,7 +712,7 @@ class _ChatViewState extends State<ChatView> {
                   return KeyEventResult.handled;
                 }
               }
-              if (e is KeyDownEvent && e.logicalKey == LogicalKeyboardKey.enter && !HardwareKeyboard.instance.isShiftPressed && Account.desktop) {
+              if (e is KeyDownEvent && e.logicalKey == LogicalKeyboardKey.enter && !HardwareKeyboard.instance.isShiftPressed && Account.desktop && Account.enterSends) {
                 _send();
                 return KeyEventResult.handled;
               }
@@ -650,7 +737,10 @@ class _ChatViewState extends State<ChatView> {
             return AnimatedContainer(
               duration: const Duration(milliseconds: 220),
               decoration: BoxDecoration(shape: BoxShape.circle, boxShadow: on ? glow(cs.primary, blur: 18, a: .45) : null),
-              child: AnimatedScale(scale: on ? 1 : .92, duration: const Duration(milliseconds: 180), child: IconButton.filled(tooltip: 'Send', onPressed: on ? _send : null, icon: const Icon(Icons.send_rounded))),
+              child: GestureDetector(
+                onLongPress: on && chat.kind == 'group' ? () => scheduleMessage(context, h, initial: _ctl.text.trim()) : null,
+                child: AnimatedScale(scale: on ? 1 : .92, duration: const Duration(milliseconds: 180), child: IconButton.filled(tooltip: chat.kind == 'group' ? 'Send (hold to schedule)' : 'Send', onPressed: on ? _send : null, icon: const Icon(Icons.send_rounded))),
+              ),
             );
           },
         ),
@@ -662,8 +752,37 @@ class _ChatViewState extends State<ChatView> {
 // ------------------------------------------------------------------ dialogs
 
 /// [paste]: index of a field that gets a paste button.
-Future<List<String>?> askFields(BuildContext context, String title, List<String> labels, {String ok = 'OK', String? note, int? paste, bool obscure = false}) {
-  final ctls = [for (final _ in labels) TextEditingController()];
+/// Everyone needs a name. Accounts made before names were required (or restored from a backup) are asked once.
+Future<void> ensureName(BuildContext context, Hush h) async {
+  await Future<void>.delayed(const Duration(milliseconds: 1600));
+  while (context.mounted && !Account.isDecoy && h.me.name.trim().isEmpty) {
+    final ctl = TextEditingController();
+    final r = await showDialog<String>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => PopScope(
+        canPop: false,
+        child: AlertDialog(
+          title: const Text('Choose your name'),
+          content: Column(mainAxisSize: MainAxisSize.min, children: [
+            const Text('This is what your friends see. You can change it any time.'),
+            const SizedBox(height: 12),
+            TextField(controller: ctl, autofocus: true, maxLength: 32, textCapitalization: TextCapitalization.words, decoration: const InputDecoration(labelText: 'Your name'), onSubmitted: (v) => Navigator.pop(ctx, v.trim())),
+          ]),
+          actions: [FilledButton(style: FilledButton.styleFrom(minimumSize: const Size(80, 44)), onPressed: () => Navigator.pop(ctx, ctl.text.trim()), child: const Text('Continue'))],
+        ),
+      ),
+    );
+    ctl.dispose();
+    if (r != null && r.isNotEmpty) {
+      h.saveProfile(name: r);
+      await Future<void>.delayed(const Duration(milliseconds: 600));
+    }
+  }
+}
+
+Future<List<String>?> askFields(BuildContext context, String title, List<String> labels, {String ok = 'OK', String? note, int? paste, bool obscure = false, List<String>? initial}) {
+  final ctls = [for (var i = 0; i < labels.length; i++) TextEditingController(text: initial != null && i < initial.length ? initial[i] : '')];
   return showDialog<List<String>>(
     context: context,
     builder: (ctx) => AlertDialog(

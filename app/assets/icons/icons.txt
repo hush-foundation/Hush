@@ -1,0 +1,8 @@
+default|Classic|110F0B|2A1E0A
+midnight|Midnight|05050A|16162E
+gold|Gold|6B4500|FFB02E
+rose|Rose|4A0E2A|E5486E
+ocean|Ocean|032A44|0EA5C6
+forest|Forest|062414|3FA564
+violet|Violet|1E104E|8B5CF6
+light|Light|FFF7E8|FFE2B0

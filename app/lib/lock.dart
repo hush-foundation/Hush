@@ -39,6 +39,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     final cover = s != AppLifecycleState.resumed && Account.session != null && Account.lockEnabled;
     if (cover != _cover) setState(() => _cover = cover);
     if (s == AppLifecycleState.paused || s == AppLifecycleState.hidden) {
+      Account.autoBackup(); // the app may be closed by the system now: save the latest copy
       if (!Account.isAway) {
         _left ??= DateTime.now();
         // lock the moment you leave, so nothing is visible when you come back

@@ -140,7 +140,11 @@ fn open_core(home: String, pass: String, port: u16, tor: i32, lan: bool, addr: S
                 Some(l) = loc_rx.recv() => { a2.lock().await.on_local(l).await; }
                 _ = tick.tick() => {
                     n += 1;
-                    if n % 5 == 0 && a2.lock().await.flush() { VER.fetch_add(1, Ordering::Relaxed); }
+                    if n % 5 == 0 {
+                        let mut g = a2.lock().await;
+                        let (a, b) = (g.flush(), g.run_sched().await);
+                        if a || b { VER.fetch_add(1, Ordering::Relaxed); }
+                    }
                     if n % 20 == 1 { a2.lock().await.on_tick().await; } else { continue; }
                 }
             }
