@@ -10,7 +10,7 @@
 
 <p align="center">
   <a href="https://github.com/Sub-2-Sabz/Hush/actions/workflows/build.yml"><img src="https://github.com/Sub-2-Sabz/Hush/actions/workflows/build.yml/badge.svg" alt="build"></a>
-  <img src="https://img.shields.io/badge/status-beta%200.6.0-F2B345" alt="beta 0.6.0">
+  <img src="https://img.shields.io/badge/status-beta%200.6.5-F2B345" alt="beta 0.6.5">
   <img src="https://img.shields.io/badge/platforms-Android%20%C2%B7%20Windows%20%C2%B7%20Linux-444" alt="platforms">
   <img src="https://img.shields.io/badge/license-GPLv3-444" alt="GPLv3">
 </p>
@@ -22,10 +22,14 @@
 Hush is a messenger for Android, Windows and Linux that needs no account, no phone number and no server. Your identity is a key pair made on your device. Friends find each other by swapping invites, and every message travels directly between devices over Tor, so nobody in the middle sees who talks to whom from a central place.
 
 - **Direct messages, groups and channels.** Groups run peer to peer (mesh) or through one member as a hub (star), with an owner, admins, a group profile, kick, ban and timeout, scheduled messages and an optional screenshot blocker. Channels use a relay you host yourself, if you want one. Communities (servers with channels and roles) are planned for 0.7.
+- **Two devices, one account, no server.** Pair a second device with a one-time code over Tor. Contacts, groups, profile, settings and chats stay in step, and one device is "main" (receives messages) while the other mirrors it and can take over with one tap.
+- **Status you choose.** Online, Away, Busy or Invisible, plus an activity like Playing or Listening with a timer. Friends see it live, peer to peer. Hush never looks at what else you run.
+- **Notifications that stay on your device.** Raised locally on Windows, Linux and Android (no push service). Hide the text, mute any chat for a while or for good, and set sound and vibration per chat.
+- **GIFs.** Your own GIF library, and optional Tenor search through Tor with your own API key.
 - **People controls.** Unfriend, block or ignore anyone, and leave any group.
 - **Media right in the chat.** Pictures, videos and sounds from friends and group members open in the chat without an accept step. They are checked first, and the location data in pictures you send is removed.
 - **Friends, not strangers.** Paste an invite, preview the person's profile, then send a friend request. Until they accept, nothing but the request itself can reach them or you.
-- **Profiles that feel like yours.** Animated or still picture and banner, a video effect that plays once over your whole profile and fades out, a profile wallpaper, 28 animated avatar decorations, two-colour profile themes, three card styles, 20 fonts and 13 name effects. Shared only with friends.
+- **Profiles that feel like yours.** Animated or still picture and banner, a video effect that plays once over your whole profile and fades out, a profile wallpaper, 45 animated avatar decorations, 14 one-tap presets, two-colour profile themes, three card styles, 20 fonts and 13 name effects. Shared only with friends.
 - **Your data stays on your device.** Chat history is stored encrypted, with per-chat auto-delete (1 hour, 1 day, 7 days or 30 days).
 - **App lock, backup and restore.** Lock Hush with its own password, and move to a new device from an encrypted backup file.
 - **Looks good, runs light.** Material 3 with twelve themes, including frosted glass and liquid glass in dark and light, plus a builder for your own. App and chat wallpapers, text size, bubble shape and colour, and alternate app icons on Android. Soft glows, and a layout that adapts from phone to desktop. Type `/` in a chat for quick actions.
@@ -96,6 +100,10 @@ Hush looks at this repository's latest release every time it opens (over Tor, un
 - **Tor onion hosting in Arti is experimental.** It lacks some denial-of-service and guard protections that classic Tor has.
 - **Group and channel keys are shared.** There is no per-message forward secrecy. Kicking or banning someone from a group changes the group key, so they cannot read what is said afterwards. Channel passcodes stay static. Direct chats have forward secrecy per connection.
 - **Group moderation is cooperative.** Timeouts, bans and the screenshot blocker are enforced by every member's app. A modified app can ignore them, and nothing can stop a photo of the screen. The screenshot blocker works on Android and Windows only; Linux has no way to do it. Groups made before 0.6 have no owner and no moderation tools.
+- **Linked devices share one identity key.** Anyone who gets into a linked device (and your password or lock) is you. A lost device cannot be revoked remotely; unlink it from the main device if you can. Pictures and files stay on the device that received them, and a forced takeover can lose changes made on the other device. Two devices at most.
+- **Status and "away" are visible to friends** while you are connected. Invisible hides your activity, but friends can still see that a link to you is up.
+- **GIF search** goes through Tor, but Tenor sees your search words. It is off until you add your own key.
+- **Notification text** is shown by the system, so lock-screen and notification history may keep it. Use "Hide message text" if that matters.
 - **Pictures from others are decoded by the system.** Hush checks their type and size first, but image and video decoders have had bugs. Turn off "Show pictures, videos and sounds right away" in Settings if you want to choose each one.
 - **Metadata.** A star hub or a relay you use sees who talks, when and how much, but not the content.
 - **Both sides must be online** for a first connection. There is no store-and-forward server by design.

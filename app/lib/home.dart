@@ -10,8 +10,13 @@ import 'commands.dart';
 import 'group_ui.dart';
 import 'guard.dart';
 import 'look.dart';
+import 'devices.dart';
+import 'gif.dart';
 import 'media_view.dart';
+import 'notif_page.dart';
+import 'notify.dart';
 import 'people.dart';
+import 'presence.dart';
 import 'profile.dart';
 import 'settings.dart';
 import 'shell.dart';
@@ -32,11 +37,36 @@ class _HomePageState extends State<HomePage> {
   late final Hush h = Account.session!;
   int _tab = 0;
 
+  bool _restartShown = false;
+
+  void _watchRestart() {
+    if (h.restart && !_restartShown && mounted) {
+      _restartShown = true;
+      restartDialog(context, h);
+    }
+  }
+
+  @override
+  void dispose() {
+    h.removeListener(_watchRestart);
+    super.dispose();
+  }
+
   @override
   void initState() {
     super.initState();
+    Notify.init();
+    h.addListener(_watchRestart);
     if (widget.firstRun) {
-      WidgetsBinding.instance.addPostFrameCallback((_) => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const SettingsPage(welcome: true))));
+      WidgetsBinding.instance.addPostFrameCallback((_) async {
+        await Navigator.of(context).push(MaterialPageRoute(builder: (_) => const SettingsPage(welcome: true)));
+        if (mounted) await batteryPrompt(context);
+      });
+    } else {
+      // people who signed in before this existed are asked once, too
+      Future<void>.delayed(const Duration(seconds: 3), () {
+        if (mounted) batteryPrompt(context);
+      });
     }
     ensureName(context, h);
     // look for a new version a few seconds after start, once Tor has had time to come up
@@ -158,7 +188,7 @@ class _ChatListState extends State<ChatList> {
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
             decoration: BoxDecoration(color: cs.primary.withOpacity(.14), borderRadius: BorderRadius.circular(20), border: Border.all(color: cs.primary.withOpacity(.4)), boxShadow: glow(cs.primary, blur: 10, a: .2)),
-            child: Text('BETA 0.6.0', style: Theme.of(context).textTheme.labelSmall?.copyWith(color: cs.primary, fontWeight: FontWeight.w700, letterSpacing: .8, fontSize: 9)),
+            child: Text('BETA 0.6.5', style: Theme.of(context).textTheme.labelSmall?.copyWith(color: cs.primary, fontWeight: FontWeight.w700, letterSpacing: .8, fontSize: 9)),
           ),
           const Spacer(),
           IconButton(
@@ -218,18 +248,26 @@ class _ChatListState extends State<ChatList> {
           selectedTileColor: cs.secondaryContainer,
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
           onTap: () => openChat(context, h, c.i, wide: wide),
-          leading: ProfAvatar(
-            name: c.name,
-            prof: prof,
-            size: 44,
-            online: c.kind == 'dm' ? c.online : null,
-            icon: c.isHome ? Icons.wb_sunny_outlined : (c.kind == 'chan' ? Icons.tag : (c.kind == 'group' ? Icons.groups_2_outlined : null)),
-          ),
+          onLongPress: c.isHome ? null : () => showMuteSheet(context, h, c),
+          leading: c.kind == 'group'
+              ? GroupAvatar(color: c.gcolor, icon: c.gicon, pic: c.gpic, size: 44)
+              : ProfAvatar(
+                  name: c.name,
+                  prof: prof,
+                  size: 44,
+                  online: c.kind == 'dm' ? c.online : null,
+                  icon: c.isHome ? Icons.wb_sunny_outlined : (c.kind == 'chan' ? Icons.tag : null),
+                ),
           title: c.kind == 'dm' && prof != null && (prof.fx != 0 || prof.font != 0 || prof.color != 0)
               ? FxText(c.name, prof: prof, fallbackColor: col, style: TextStyle(fontWeight: c.unread > 0 ? FontWeight.w700 : FontWeight.w500, fontSize: 16))
               : Text(c.isHome ? 'Hush' : c.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontWeight: c.unread > 0 ? FontWeight.w700 : FontWeight.w500)),
-          subtitle: c.last.isEmpty ? null : Text(c.last, maxLines: 1, overflow: TextOverflow.ellipsis),
-          trailing: c.unread > 0 ? Badge(label: Text('${c.unread > 99 ? '99+' : c.unread}')) : null,
+          subtitle: c.kind == 'dm' && c.online && c.pres != null && c.last.isEmpty
+              ? Align(alignment: Alignment.centerLeft, child: PresencePill(c.pres, dense: true))
+              : (c.last.isEmpty ? null : Text(c.last, maxLines: 1, overflow: TextOverflow.ellipsis)),
+          trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+            if (c.muted) Padding(padding: const EdgeInsets.only(right: 6), child: Icon(Icons.notifications_off_outlined, size: 16, color: cs.onSurfaceVariant)),
+            if (c.unread > 0) Badge(backgroundColor: c.muted ? cs.outline : null, label: Text('${c.unread > 99 ? '99+' : c.unread}')),
+          ]),
         ),
       ),
     );
@@ -428,13 +466,26 @@ class _ChatViewState extends State<ChatView> {
                 );
               },
             ),
-          if (!chat.isHome && mutedUntil > 0) _timedOut(context, mutedUntil, cs),
-          if (!chat.isHome && mutedUntil == 0) _composer(context, chat, cs),
+          if (!chat.isHome && h.standby) _standbyBar(context, cs),
+          if (!chat.isHome && !h.standby && mutedUntil > 0) _timedOut(context, mutedUntil, cs),
+          if (!chat.isHome && !h.standby && mutedUntil == 0) _composer(context, chat, cs),
         ]),
         ]);
       },
     );
   }
+
+  Widget _standbyBar(BuildContext context, ColorScheme cs) => Container(
+        margin: const EdgeInsets.fromLTRB(10, 4, 10, 10),
+        padding: const EdgeInsets.fromLTRB(14, 8, 8, 8),
+        decoration: BoxDecoration(color: cs.tertiaryContainer, borderRadius: BorderRadius.circular(18)),
+        child: Row(children: [
+          Icon(Icons.pause_circle_outline, color: cs.onTertiaryContainer),
+          const SizedBox(width: 10),
+          Expanded(child: Text('Standby: this device mirrors your main device.', style: TextStyle(color: cs.onTertiaryContainer))),
+          FilledButton.tonal(onPressed: () => h.takeover(), child: const Text('Make main')),
+        ]),
+      );
 
   Widget _timedOut(BuildContext context, int until, ColorScheme cs) {
     final d = DateTime.fromMillisecondsSinceEpoch(until * 1000);
@@ -452,7 +503,8 @@ class _ChatViewState extends State<ChatView> {
   Widget _bar(BuildContext context, Chat chat, ColorScheme cs) {
     final contact = chat.kind == 'dm' ? h.contactByPk(chat.pk) : null;
     final gi = chat.kind == 'group' ? h.group : null;
-    final sub = chat.kind == 'dm' ? (chat.online ? 'online · end-to-end encrypted' : 'offline') : (chat.isHome ? 'status & invites' : (gi != null ? '${gi.members.length} members · end-to-end encrypted${gi.shots ? ' · screenshots blocked' : ''}' : 'end-to-end encrypted'));
+    final act = presenceLine(chat.pres);
+    final sub = chat.kind == 'dm' ? (chat.online ? '${act.isEmpty ? 'online' : act} · end-to-end encrypted' : 'offline') : (chat.isHome ? 'status & invites' : (gi != null ? '${gi.members.length} members · end-to-end encrypted${gi.shots ? ' · screenshots blocked' : ''}' : 'end-to-end encrypted'));
     final subtitle = chat.ttl > 0 ? '$sub · disappearing' : sub;
     final accent = contact?.prof.accent ?? (chat.kind == 'group' && chat.gcolor != 0 ? Color(chat.gcolor) : cs.primary);
     return GlassBox(radius: 0, child: Stack(children: [
@@ -480,7 +532,7 @@ class _ChatViewState extends State<ChatView> {
                 padding: const EdgeInsets.symmetric(vertical: 2, horizontal: 4),
                 child: Row(children: [
                   chat.kind == 'group'
-                      ? GroupAvatar(color: chat.gcolor, icon: chat.gicon, size: 38)
+                      ? GroupAvatar(color: chat.gcolor, icon: chat.gicon, pic: chat.gpic, size: 38)
                       : ProfAvatar(name: chat.name, prof: contact?.prof, size: 38, online: chat.kind == 'dm' ? chat.online : null, icon: chat.isHome ? Icons.wb_sunny_outlined : (chat.kind == 'chan' ? Icons.tag : null)),
                   const SizedBox(width: 12),
                   Expanded(
@@ -496,6 +548,7 @@ class _ChatViewState extends State<ChatView> {
           if (chat.kind == 'dm' && !chat.online) TextButton(onPressed: () => h.submit('/dm ${chat.name}'), child: const Text('Connect')),
           if (chat.kind == 'group') IconButton(tooltip: 'Invite', icon: const Icon(Icons.person_add_alt_1_outlined), onPressed: () => _invite(context)),
           if (chat.kind == 'chan') IconButton(tooltip: 'Show passcode', icon: const Icon(Icons.vpn_key_outlined), onPressed: () => h.submit('/passcode')),
+          if (!chat.isHome) IconButton(tooltip: chat.muted ? muteLabel(chat.mute) : 'Mute notifications', icon: Icon(chat.muted ? Icons.notifications_off : Icons.notifications_none_outlined, color: chat.muted ? cs.primary : null), onPressed: () => showMuteSheet(context, h, chat)),
           if (!chat.isHome)
             PopupMenuButton<int>(
               tooltip: 'Disappearing messages',
@@ -636,7 +689,7 @@ class _ChatViewState extends State<ChatView> {
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
           decoration: BoxDecoration(color: cs.surfaceContainerHigh, borderRadius: BorderRadius.circular(14)),
           child: Column(mainAxisSize: MainAxisSize.min, children: [
-            SelectableText(text, textAlign: TextAlign.center, style: Theme.of(context).textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant)),
+            SelectableText(m.rep > 0 ? '$text  ×${m.rep + 1}' : text, textAlign: TextAlign.center, style: Theme.of(context).textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant)),
             if (get != null) Padding(padding: const EdgeInsets.only(top: 6), child: FilledButton.tonalIcon(style: FilledButton.styleFrom(minimumSize: const Size(0, 38)), onPressed: () => h.submit('/get ${get.group(1)}'), icon: const Icon(Icons.download), label: const Text('Download'))),
             if (join != null) Padding(padding: const EdgeInsets.only(top: 6), child: FilledButton.tonalIcon(style: FilledButton.styleFrom(minimumSize: const Size(0, 38)), onPressed: () => h.submit('/gjoin ${join.group(1)}'), icon: const Icon(Icons.login), label: const Text('Join group'))),
           ]),
@@ -688,6 +741,8 @@ class _ChatViewState extends State<ChatView> {
       padding: const EdgeInsets.fromLTRB(10, 4, 10, 10),
       child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
         IconButton.filledTonal(tooltip: 'Send a picture, video, sound or file', onPressed: _attach, icon: const Icon(Icons.attach_file)),
+        const SizedBox(width: 4),
+        IconButton.filledTonal(tooltip: 'GIFs', onPressed: () => showGifTray(context, h), icon: const Icon(Icons.gif_box_outlined)),
         const SizedBox(width: 8),
         Expanded(
           child: Focus(

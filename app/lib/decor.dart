@@ -55,7 +55,8 @@ extension ProfStyle on Prof {
 const pDecos = [
   'None', 'Gold ring', 'Neon pulse', 'Rainbow', 'Halo', 'Crown', 'Cat ears', 'Sparkles', 'Orbit', 'Aurora', //
   'Fire', 'Frost', 'Hearts', 'Lightning', 'Radar', 'Ripples', 'Sakura', 'Twinkle', 'Devil horns', 'Bunny ears', //
-  'Laurel', 'Glitch', 'Vortex', 'Bubbles', 'Snowfall', 'Fireflies', 'Eclipse', 'Diamond spin', 'Heartbeat',
+  'Laurel', 'Glitch', 'Vortex', 'Bubbles', 'Snowfall', 'Fireflies', 'Eclipse', 'Diamond spin', 'Heartbeat', //
+  'Galaxy', 'Electric', 'Petals', 'Pixel', 'Plasma', 'Scanner', 'Embers', 'Comet', 'Moon', 'Wings', 'Rainbow arc', 'Thorns', 'Neon heart', 'Gems', 'Rain', 'Confetti',
 ];
 
 class _DecoPainter extends CustomPainter {
@@ -415,6 +416,179 @@ class _DecoPainter extends CustomPainter {
           ..color = Color.lerp(a, const Color(0xFFFF1744), .5)!;
         canvas.drawCircle(c, r * (1.07 + .07 * beat), stroke);
         _glowCircle(canvas, c, r * (1.07 + .07 * beat), r * .03, const Color(0xFFFF5252), beat * .8, r * .3);
+      default:
+        _extra(canvas, c, r);
+    }
+  }
+
+  /// Decorations 29 and up.
+  void _extra(Canvas canvas, Offset c, double r) {
+    final tau = 2 * pi;
+    final st = Paint()..style = PaintingStyle.stroke;
+    Offset at(double ang, double rad) => c + Offset(cos(ang), sin(ang)) * rad;
+    switch (id) {
+      case 29: // galaxy
+        st
+          ..strokeWidth = r * .03
+          ..color = a.withOpacity(.35);
+        canvas.drawCircle(c, r * 1.1, st);
+        for (var k = 0; k < 2; k++) {
+          for (var i = 0; i < 14; i++) {
+            final ang = tau * (i / 14 + t * (k == 0 ? 1 : -1) * .5);
+            final tw = .5 + .5 * sin(tau * (t * 2 + _rnd(i, k)));
+            canvas.drawCircle(at(ang, r * (1.1 + .12 * k)), r * (.02 + .035 * tw), Paint()..color = (k == 0 ? a : b).withOpacity(.4 + .6 * tw));
+          }
+        }
+      case 30: // electric
+        final path = Path();
+        const n = 36;
+        for (var i = 0; i <= n; i++) {
+          final jig = (i.isEven ? 1 : -1) * r * .05 * (.4 + .6 * _rnd(i, (t * 8).floor()));
+          final p = at(tau * i / n, r * 1.1 + jig);
+          if (i == 0) {
+            path.moveTo(p.dx, p.dy);
+          } else {
+            path.lineTo(p.dx, p.dy);
+          }
+        }
+        path.close();
+        st
+          ..strokeWidth = r * .05
+          ..color = Color.lerp(a, Colors.white, .6)!.withOpacity(.9);
+        canvas.drawPath(path, st);
+      case 31: // petals
+        for (var i = 0; i < 8; i++) {
+          final ang = tau * (i / 8 + t * .2);
+          canvas.save();
+          canvas.translate(at(ang, r * 1.14).dx, at(ang, r * 1.14).dy);
+          canvas.rotate(ang);
+          canvas.drawOval(Rect.fromCenter(center: Offset.zero, width: r * .3, height: r * .16), Paint()..color = Color.lerp(a, b, i / 8)!.withOpacity(.85));
+          canvas.restore();
+        }
+      case 32: // pixel
+        for (var i = 0; i < 24; i++) {
+          final on = (i + (t * 8).floor()) % 3 == 0;
+          canvas.drawRect(Rect.fromCenter(center: at(tau * i / 24, r * 1.12), width: r * .11, height: r * .11), Paint()..color = (i.isEven ? a : b).withOpacity(on ? 1 : .35));
+        }
+      case 33: // plasma
+        for (var k = 0; k < 3; k++) {
+          st
+            ..strokeWidth = r * .07
+            ..shader = SweepGradient(colors: [a, b, Colors.transparent, a], transform: GradientRotation(tau * t * (k.isEven ? 1 : -1) + k)).createShader(Rect.fromCircle(center: c, radius: r * 1.2));
+          canvas.drawCircle(c, r * (1.04 + .07 * k), st);
+        }
+        st.shader = null;
+      case 34: // scanner
+        st
+          ..strokeWidth = r * .03
+          ..color = a.withOpacity(.3);
+        canvas.drawCircle(c, r * 1.1, st);
+        for (var i = 0; i < 20; i++) {
+          st
+            ..strokeWidth = r * .09
+            ..color = a.withOpacity((1 - i / 20) * .9);
+          canvas.drawArc(Rect.fromCircle(center: c, radius: r * 1.1), tau * t - i * .09, .1, false, st);
+        }
+      case 35: // embers
+        for (var i = 0; i < 22; i++) {
+          final life = (t * 1.5 + _rnd(i)) % 1.0;
+          final p = Offset(c.dx + (_rnd(i, 3) - .5) * r * 2.2, c.dy + r * 1.1 - life * r * 2.4);
+          canvas.drawCircle(p, r * .05 * (1 - life) + r * .01, Paint()..color = Color.lerp(const Color(0xFFFFD54F), const Color(0xFFFF5722), life)!.withOpacity(1 - life));
+        }
+      case 36: // comet
+        final head = tau * t;
+        for (var i = 0; i < 14; i++) {
+          canvas.drawCircle(at(head - i * .12, r * 1.1), r * (.075 - .004 * i), Paint()..color = Color.lerp(Colors.white, a, i / 14)!.withOpacity(1 - i / 14));
+        }
+      case 37: // moon and stars
+        final mp = c + Offset(r * .95, -r * .95);
+        final moon = Path.combine(PathOperation.difference, Path()..addOval(Rect.fromCircle(center: mp, radius: r * .3)), Path()..addOval(Rect.fromCircle(center: mp + Offset(r * .12, -r * .06), radius: r * .26)));
+        canvas.drawPath(moon, Paint()..color = const Color(0xFFFFE082));
+        for (var i = 0; i < 4; i++) {
+          final tw = .5 + .5 * sin(tau * (t * 2 + i * .25));
+          _star(canvas, c + Offset(r * (.7 + .35 * i / 3) * (i.isEven ? 1 : -1), -r * (1.15 - .12 * i)), r * (.05 + .06 * tw), Colors.white.withOpacity(.4 + .6 * tw));
+        }
+      case 38: // wings
+        final flap = sin(tau * t * 1.5) * .15;
+        st
+          ..strokeCap = StrokeCap.round
+          ..strokeWidth = r * .13
+          ..color = Colors.white.withOpacity(.9);
+        for (final side in [-1.0, 1.0]) {
+          for (var j = 0; j < 4; j++) {
+            final ang = -.55 + j * .28 + flap * (1 + j * .3);
+            final base = c + Offset(side * r * .98, -r * .1);
+            final len = r * (.75 - j * .08);
+            canvas.drawLine(base, base + Offset(side * cos(ang) * len, sin(ang) * len), st);
+          }
+        }
+      case 39: // rainbow arc
+        const cols = [Color(0xFFFF5252), Color(0xFFFF9800), Color(0xFFFFEB3B), Color(0xFF66BB6A), Color(0xFF42A5F5), Color(0xFFAB47BC)];
+        for (var i = 0; i < 6; i++) {
+          st
+            ..strokeWidth = r * .07
+            ..color = cols[i].withOpacity(.75 + .25 * sin(tau * (t + i / 6)));
+          canvas.drawArc(Rect.fromCircle(center: c, radius: r * (1.05 + .075 * i)), pi * 1.05, pi * .9, false, st);
+        }
+      case 40: // thorns
+        final vine = Path();
+        const tn = 40;
+        for (var i = 0; i <= tn; i++) {
+          final q = at(tau * i / tn, r * (i.isEven ? 1.06 : 1.19));
+          if (i == 0) {
+            vine.moveTo(q.dx, q.dy);
+          } else {
+            vine.lineTo(q.dx, q.dy);
+          }
+        }
+        st
+          ..strokeWidth = r * .04
+          ..color = const Color(0xFF43A047);
+        canvas.drawPath(vine, st);
+        for (var i = 0; i < 4; i++) {
+          final k = .7 + .3 * sin(tau * (t + i * .25));
+          canvas.drawCircle(at(tau * i / 4 + .4, r * 1.12), r * .08 * k, Paint()..color = const Color(0xFFE53935));
+        }
+      case 41: // neon heart
+        final pulse = .8 + .2 * sin(tau * t * 2);
+        final heart = _heart(c + Offset(0, -r * 1.3), r * .26 * pulse);
+        canvas.drawPath(heart, Paint()..color = const Color(0xFFFF4081).withOpacity(.25));
+        canvas.drawPath(heart, Paint()..color = const Color(0xFFFF80AB));
+        st
+          ..strokeWidth = r * .04
+          ..color = const Color(0xFFFF4081).withOpacity(.6);
+        canvas.drawCircle(c, r * 1.07, st);
+      case 42: // gems
+        for (var i = 0; i < 6; i++) {
+          final p = at(tau * (i / 6 + t * .15), r * 1.12);
+          final s = r * .12;
+          final g = Path()
+            ..moveTo(p.dx, p.dy - s)
+            ..lineTo(p.dx + s * .8, p.dy)
+            ..lineTo(p.dx, p.dy + s)
+            ..lineTo(p.dx - s * .8, p.dy)
+            ..close();
+          canvas.drawPath(g, Paint()..color = Color.lerp(a, b, i / 6)!);
+          if ((t * 6 + i).floor() % 6 == 0) _star(canvas, p, s * 1.1, Colors.white);
+        }
+      case 43: // rain
+        for (var i = 0; i < 18; i++) {
+          final life = (t * 1.2 + _rnd(i, 5)) % 1.0;
+          final x = c.dx + (_rnd(i, 6) - .5) * r * 2.4;
+          final y = c.dy - r * 1.3 + life * r * 2.6;
+          canvas.drawLine(Offset(x, y), Offset(x - r * .03, y + r * .18), Paint()..color = const Color(0xFF81D4FA).withOpacity(.8 * (1 - (life - .5).abs())) ..strokeWidth = r * .03 ..strokeCap = StrokeCap.round);
+        }
+      case 44: // confetti
+        const pal = [Color(0xFFFF5252), Color(0xFFFFD54F), Color(0xFF4FC3F7), Color(0xFF66BB6A), Color(0xFFAB47BC)];
+        for (var i = 0; i < 26; i++) {
+          final ang = tau * (_rnd(i) + t * .3 * (i.isEven ? 1 : -1));
+          final p = at(ang, r * (1.08 + .18 * _rnd(i, 2)));
+          canvas.save();
+          canvas.translate(p.dx, p.dy);
+          canvas.rotate(tau * (t * 2 + _rnd(i, 4)));
+          canvas.drawRect(Rect.fromCenter(center: Offset.zero, width: r * .07, height: r * .12), Paint()..color = (i % 6 == 5 ? a : pal[i % 5]));
+          canvas.restore();
+        }
     }
   }
 

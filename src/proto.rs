@@ -69,6 +69,47 @@ pub enum Peer {
     Kicked { gid: [u8; 16], ban: bool },
     /// The sender ended the friendship.
     Unfriend,
+    /// What the sender is doing right now (friends only).
+    Presence(Presence),
+    /// A new device asks to join this account (one-time secret from the pairing code).
+    Pair { secret: [u8; 16], dev: String, name: String, addr: Option<String> },
+    /// The pairing code was wrong, expired or used up.
+    PairNo,
+    /// Big data between devices of the same account, in pieces. kind: 1 = account (pairing),
+    /// 2 = account (sync), 3 = chat history.
+    Blob { kind: u8, idx: u32, last: bool, data: Vec<u8> },
+    /// Linked devices tell each other which one is the main device.
+    DevHello { main: String, main_ts: u64, name: String, addr: Option<String> },
+    /// The standby device asks to become the main device.
+    TakeOver,
+}
+
+/// A friend's status and activity. Plain text only, clamped on arrival.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+pub struct Presence {
+    /// 0 online, 1 away, 2 busy, 3 invisible.
+    pub status: u8,
+    /// 0 using Hush, 1 playing, 2 listening, 3 watching, 4 working, 5 studying, 6 streaming, 7 custom.
+    pub kind: u8,
+    pub text: String,
+    /// When the activity began (unix seconds), 0 = no timer.
+    pub since: u64,
+}
+
+impl Presence {
+    pub fn sanitize(&mut self) {
+        use crate::util::clean;
+        if self.status > 3 {
+            self.status = 0;
+        }
+        if self.kind > 7 {
+            self.kind = 0;
+        }
+        self.text = clean(&self.text).chars().take(48).collect();
+        if self.since > crate::util::now() {
+            self.since = 0;
+        }
+    }
 }
 
 /// Everything a member needs to follow a group after it changed. Sent only by the owner or an admin,
@@ -90,6 +131,8 @@ pub struct GroupState {
     pub removed: Vec<[u8; 32]>,
     pub banned: Vec<[u8; 32]>,
     pub muted: Vec<([u8; 32], u64)>,
+    /// The group picture (still or animated); members ask for the bytes by hash.
+    pub pic: Option<MediaRef>,
 }
 
 pub const MAX_NAME: usize = 32;
@@ -193,6 +236,9 @@ impl GroupState {
         }
         if self.icon > 63 {
             self.icon = 0;
+        }
+        if matches!(&self.pic, Some(p) if p.size == 0 || p.size as usize > crate::media::MAX_AVATAR) {
+            self.pic = None;
         }
         self.admins.truncate(64);
         self.members.truncate(256);

@@ -228,3 +228,115 @@ class _GlassBackgroundState extends State<GlassBackground> with SingleTickerProv
     );
   }
 }
+
+
+// ------------------------------------------------------------------ 0.6.5: smoother menus
+
+/// Pages glide in: a soft fade, a short rise, and the page below sinks back a little.
+class HushTransitions extends PageTransitionsBuilder {
+  const HushTransitions();
+
+  @override
+  Widget buildTransitions<T>(PageRoute<T> route, BuildContext context, Animation<double> animation, Animation<double> secondary, Widget child) {
+    if (Account.reduceMotion) return child;
+    final enter = animation.drive(CurveTween(curve: Curves.easeOutCubic));
+    final back = secondary.drive(CurveTween(curve: Curves.easeOutCubic));
+    return ScaleTransition(
+      scale: back.drive(Tween(begin: 1.0, end: .965)),
+      child: FadeTransition(
+        opacity: back.drive(Tween(begin: 1.0, end: .55)),
+        child: FadeTransition(
+          opacity: enter,
+          child: SlideTransition(
+            position: enter.drive(Tween(begin: const Offset(0, .045), end: Offset.zero)),
+            child: ScaleTransition(scale: enter.drive(Tween(begin: .985, end: 1.0)), child: child),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// A bottom sheet with a handle that rises smoothly and keeps clear of the keyboard.
+Future<T?> showHushSheet<T>(BuildContext context, WidgetBuilder builder) {
+  return showModalBottomSheet<T>(
+    context: context,
+    isScrollControlled: true,
+    useSafeArea: true,
+    showDragHandle: true,
+    constraints: const BoxConstraints(maxWidth: 640),
+    sheetAnimationStyle: Account.reduceMotion
+        ? AnimationStyle.noAnimation
+        : const AnimationStyle(duration: Duration(milliseconds: 420), reverseDuration: Duration(milliseconds: 260), curve: Curves.easeOutCubic, reverseCurve: Curves.easeInCubic),
+    builder: builder,
+  );
+}
+
+/// A dialog that pops in with a gentle scale and fade.
+Future<T?> showHushDialog<T>(BuildContext context, WidgetBuilder builder, {bool barrierDismissible = true}) {
+  return showGeneralDialog<T>(
+    context: context,
+    barrierDismissible: barrierDismissible,
+    barrierLabel: 'Close',
+    barrierColor: Colors.black54,
+    transitionDuration: Account.reduceMotion ? Duration.zero : const Duration(milliseconds: 280),
+    pageBuilder: (ctx, _, __) => builder(ctx),
+    transitionBuilder: (ctx, a, _, child) {
+      final c = a.drive(CurveTween(curve: Curves.easeOutBack));
+      return FadeTransition(opacity: a.drive(CurveTween(curve: Curves.easeOut)), child: ScaleTransition(scale: c.drive(Tween(begin: .92, end: 1.0)), child: child));
+    },
+  );
+}
+
+/// A rounded settings card: gradient icon chip, title, short line. Used by the settings hub.
+class HubCard extends StatelessWidget {
+  const HubCard({super.key, required this.icon, required this.title, required this.subtitle, required this.onTap, this.accent, this.badge});
+  final IconData icon;
+  final String title, subtitle;
+  final VoidCallback onTap;
+  final Color? accent;
+  final String? badge;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final c = accent ?? cs.primary;
+    return GlassBox(
+      child: Container(
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(22),
+          gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [c.withOpacity(.16), cs.surfaceContainer]),
+          border: Border.all(color: c.withOpacity(.18)),
+        ),
+        child: Material(
+          color: Colors.transparent,
+          child: InkWell(
+            borderRadius: BorderRadius.circular(22),
+            onTap: onTap,
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Row(children: [
+                Container(
+                  width: 46,
+                  height: 46,
+                  decoration: BoxDecoration(borderRadius: BorderRadius.circular(15), gradient: LinearGradient(colors: [c.withOpacity(.9), c.withOpacity(.55)]), boxShadow: glow(c, blur: 14, a: .25)),
+                  child: Icon(icon, color: ThemeData.estimateBrightnessForColor(c) == Brightness.dark ? Colors.white : Colors.black87),
+                ),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text(title, style: Theme.of(context).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700)),
+                    const SizedBox(height: 2),
+                    Text(subtitle, maxLines: 2, overflow: TextOverflow.ellipsis, style: Theme.of(context).textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant)),
+                  ]),
+                ),
+                if (badge != null) Padding(padding: const EdgeInsets.only(right: 6), child: Badge(label: Text(badge!))),
+                Icon(Icons.chevron_right, color: cs.onSurfaceVariant),
+              ]),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}

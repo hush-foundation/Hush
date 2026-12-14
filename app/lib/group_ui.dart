@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
+import 'package:file_picker/file_picker.dart';
 
+import 'account.dart';
 import 'core.dart';
 import 'guard.dart';
 import 'home.dart';
@@ -41,9 +43,12 @@ IconData groupIcon(int i) => (i >= 0 && i < gIcons.length) ? gIcons[i] : gIcons[
 
 /// The round group picture: its icon on its colour.
 class GroupAvatar extends StatelessWidget {
-  const GroupAvatar({super.key, required this.color, required this.icon, this.size = 44});
+  const GroupAvatar({super.key, required this.color, required this.icon, this.size = 44, this.pic});
   final int color, icon;
   final double size;
+
+  /// Hash of the group picture (still or animated); null shows the icon.
+  final String? pic;
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
@@ -52,7 +57,9 @@ class GroupAvatar extends StatelessWidget {
       width: size,
       height: size,
       decoration: BoxDecoration(shape: BoxShape.circle, gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [c.withOpacity(.35), c.withOpacity(.12)]), border: Border.all(color: c.withOpacity(.5)), boxShadow: glow(c, blur: 12, a: .22)),
-      child: Icon(groupIcon(icon), color: c, size: size * .5),
+      child: pic == null
+          ? Icon(groupIcon(icon), color: c, size: size * .5)
+          : ClipOval(child: MemImage(pic!, cacheWidth: (size * 2.5).round(), fallback: Icon(groupIcon(icon), color: c, size: size * .5))),
     );
   }
 }
@@ -89,6 +96,15 @@ class _GroupPageState extends State<GroupPage> {
     if (r[1].trim() != g.about) h.groupSet('about', r[1].trim());
   }
 
+  Future<void> _pickPic() async {
+    final r = await Account.away(() => FilePicker.pickFiles(type: FileType.custom, allowedExtensions: const ['png', 'jpg', 'jpeg', 'gif', 'webp']));
+    final path = r.isEmpty ? null : r.single.path;
+    if (path == null) return;
+    h.groupPic(path);
+    await Future<void>.delayed(const Duration(milliseconds: 1500));
+    if (mounted && h.mediaErr.isNotEmpty) _snack(h.mediaErr);
+  }
+
   Future<void> _look(GroupInfo g) async {
     var color = g.color, icon = g.icon;
     await showModalBottomSheet<void>(
@@ -100,7 +116,15 @@ class _GroupPageState extends State<GroupPage> {
           child: SingleChildScrollView(
             padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
             child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Center(child: GroupAvatar(color: color, icon: icon, size: 72)),
+              Center(child: ListenableBuilder(listenable: h, builder: (_, __) => GroupAvatar(color: color, icon: icon, pic: h.group?.pic, size: 72))),
+              const SizedBox(height: 12),
+              Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                FilledButton.tonalIcon(onPressed: _pickPic, icon: const Icon(Icons.add_photo_alternate_outlined), label: const Text('Group picture')),
+                const SizedBox(width: 8),
+                TextButton(onPressed: () => h.groupPic(null), child: const Text('Remove')),
+              ]),
+              const SizedBox(height: 4),
+              Center(child: Text('Still or animated (GIF, WebP). Members get it straight from you.', style: Theme.of(ctx).textTheme.bodySmall?.copyWith(color: Theme.of(ctx).colorScheme.onSurfaceVariant))),
               const SizedBox(height: 16),
               const Text('Colour', style: TextStyle(fontWeight: FontWeight.w700)),
               const SizedBox(height: 8),
@@ -238,7 +262,7 @@ class _GroupPageState extends State<GroupPage> {
                       child: Padding(
                         padding: const EdgeInsets.all(20),
                         child: Column(children: [
-                          GroupAvatar(color: g.color, icon: g.icon, size: 84),
+                          GroupAvatar(color: g.color, icon: g.icon, pic: g.pic, size: 84),
                           const SizedBox(height: 14),
                           Text(g.name, style: tt.headlineSmall?.copyWith(fontWeight: FontWeight.w700), textAlign: TextAlign.center),
                           if (g.about.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 8), child: Text(g.about, style: tt.bodyMedium?.copyWith(color: cs.onSurfaceVariant), textAlign: TextAlign.center)),

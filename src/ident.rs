@@ -99,6 +99,9 @@ pub struct GroupRec {
     /// Grows each time a member is removed and the key is replaced.
     #[serde(default)]
     pub epoch: u32,
+    /// Group picture (hash and size); the bytes live with the other media.
+    #[serde(default)]
+    pub pic: Option<crate::proto::MediaRef>,
 }
 
 impl GroupRec {
@@ -154,6 +157,27 @@ pub struct Vault {
     /// Set to stop pictures, videos and audio from friends opening by themselves.
     #[serde(default)]
     pub no_auto_media: bool,
+    /// Muted chats: conversation key -> unix time it ends (a far date means "until I unmute").
+    #[serde(default)]
+    pub mutes: HashMap<String, u64>,
+    /// What we show our friends right now.
+    #[serde(default)]
+    pub pres: crate::proto::Presence,
+    /// Our linked devices (at most two) and which one receives messages.
+    #[serde(default)]
+    pub devs: Vec<Dev>,
+    #[serde(default)]
+    pub main: String,
+    #[serde(default)]
+    pub main_ts: u64,
+}
+
+/// One device that holds this account.
+#[derive(Serialize, Deserialize, Clone, Default)]
+pub struct Dev {
+    pub id: String,
+    pub name: String,
+    pub addr: Option<String>,
 }
 
 impl Vault {

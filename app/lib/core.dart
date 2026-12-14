@@ -148,8 +148,20 @@ class Prof {
 }
 
 class Chat {
-  Chat(this.i, this.title, this.kind, this.unread, this.online, this.last, this.pk, this.ttl, [this.gcolor = 0, this.gicon = 0]);
+  Chat(this.i, this.title, this.kind, this.unread, this.online, this.last, this.pk, this.ttl, [this.gcolor = 0, this.gicon = 0, this.mute = 0, this.inc = 0, this.pres, this.gpic, this.key = '']);
   final int gcolor, gicon;
+
+  /// Unix seconds until notifications are muted (0 = not muted).
+  final int mute;
+
+  /// Counts messages from others; a rise means something new arrived.
+  final int inc;
+  final Presence? pres;
+
+  /// Hash of the group picture, if there is one.
+  final String? gpic;
+  final String key;
+  bool get muted => mute > DateTime.now().millisecondsSinceEpoch ~/ 1000;
   final int i;
   final String title, kind, last, pk;
   final int unread, ttl;
@@ -167,8 +179,27 @@ class FileRef {
   static FileRef? from(dynamic j) => j is Map ? FileRef(j['path'] as String? ?? '', j['name'] as String? ?? '', j['kind'] as String? ?? 'file', (j['size'] as num?)?.toInt() ?? 0) : null;
 }
 
+/// What a friend is doing right now.
+class Presence {
+  const Presence(this.status, this.kind, this.text, this.since);
+  final int status, kind, since;
+  final String text;
+  static const none = Presence(0, 0, '', 0);
+  static Presence? from(dynamic j) => j is Map ? Presence((j['status'] as num?)?.toInt() ?? 0, (j['kind'] as num?)?.toInt() ?? 0, j['text'] as String? ?? '', (j['since'] as num?)?.toInt() ?? 0) : null;
+}
+
+/// One of the devices that holds this account.
+class Dev {
+  const Dev(this.id, this.name, this.me, this.main, this.online);
+  final String id, name;
+  final bool me, main, online;
+}
+
 class Line {
-  Line(this.ts, this.who, this.col, this.text, this.sys, [this.file]);
+  Line(this.ts, this.who, this.col, this.text, this.sys, [this.file, this.rep = 0]);
+
+  /// How many extra times this same notice came in a row.
+  final int rep;
   final int ts, col;
   final String who, text;
   final bool sys;
@@ -199,7 +230,8 @@ class Sched {
 
 /// The group chat that is open right now.
 class GroupInfo {
-  GroupInfo(this.gid, this.name, this.about, this.color, this.icon, this.shots, this.owner, this.role, this.legacy, this.members, this.banned);
+  GroupInfo(this.gid, this.name, this.about, this.color, this.icon, this.shots, this.owner, this.role, this.legacy, this.members, this.banned, [this.pic]);
+  final String? pic;
   final String gid, name, about, owner, role;
   final int color, icon;
   final bool shots, legacy;
@@ -221,12 +253,14 @@ class GroupInfo {
       j['legacy'] as bool? ?? false,
       [for (final m in (j['members'] as List? ?? [])) GMember(m['pk'], m['name'], m['role'], (m['muted'] as num?)?.toInt() ?? 0, m['online'] as bool? ?? false, m['friend'] as bool? ?? false)],
       [for (final b in (j['banned'] as List? ?? [])) Person(b['pk'], b['name'])],
+      j['pic'] as String?,
     );
   }
 }
 
 class Contact {
-  Contact(this.name, this.fp, this.pk, this.prof, [this.state = 0]);
+  Contact(this.name, this.fp, this.pk, this.prof, [this.state = 0, this.pres]);
+  final Presence? pres;
   final String name, fp, pk;
   final Prof prof;
 
@@ -291,6 +325,22 @@ class Hush extends ChangeNotifier {
   List<Person> blocked = [], ignored = [];
   bool autoMedia = true;
 
+  /// What I show my friends.
+  Presence myPres = Presence.none;
+
+  /// True on a linked device that is not the main one: it mirrors, but does not chat.
+  bool standby = false;
+
+  /// The engine replaced the account (device linked or removed); the app must sign in again.
+  bool restart = false;
+  String devId = '';
+  List<Dev> devs = [];
+  String pairCode = '', pairState = '';
+  int pairExp = 0;
+
+  /// Called after every change from the engine (notifications hook in here).
+  static void Function(Hush h)? onChange;
+
   /// My own public key (the part of the invite before the @).
   String get myId => invite.length >= 64 ? invite.substring(0, 64) : '';
   Prof me = const Prof();
@@ -317,19 +367,30 @@ class Hush extends ChangeNotifier {
     tz = m['tz'] as int;
     chats = [
       for (final c in m['convos'] as List)
-        Chat(c['i'], c['title'], c['kind'], c['unread'], c['online'], c['last'], c['pk'] ?? '', c['ttl'] ?? 0, (c['gcolor'] as num?)?.toInt() ?? 0, (c['gicon'] as num?)?.toInt() ?? 0)
+        Chat(c['i'], c['title'], c['kind'], c['unread'], c['online'], c['last'], c['pk'] ?? '', c['ttl'] ?? 0, (c['gcolor'] as num?)?.toInt() ?? 0, (c['gicon'] as num?)?.toInt() ?? 0,
+            (c['mute'] as num?)?.toInt() ?? 0, (c['inc'] as num?)?.toInt() ?? 0, Presence.from(c['pres']), c['gpic'] as String?, c['key'] as String? ?? '')
     ];
     lines = [
-      for (final l in m['lines'] as List) Line(l['ts'], l['who'], l['col'], l['text'], l['sys'], FileRef.from(l['file']))
+      for (final l in m['lines'] as List) Line(l['ts'], l['who'], l['col'], l['text'], l['sys'], FileRef.from(l['file']), (l['rep'] as num?)?.toInt() ?? 0)
     ];
     group = GroupInfo.from(m['group']);
     sched = [for (final s in (m['sched'] as List? ?? [])) Sched(s['id'] as String, s['text'] as String, (s['at'] as num).toInt())];
     blocked = [for (final b in (m['blocked'] as List? ?? [])) Person(b['pk'], b['name'])];
     ignored = [for (final b in (m['ignored'] as List? ?? [])) Person(b['pk'], b['name'])];
     autoMedia = m['autoMedia'] as bool? ?? true;
-    contacts = [for (final c in m['contacts'] as List) Contact(c['name'], c['fp'], c['pk'] ?? '', Prof.fromJson(c['profile']), c['state'] ?? 0)];
+    contacts = [for (final c in m['contacts'] as List) Contact(c['name'], c['fp'], c['pk'] ?? '', Prof.fromJson(c['profile']), c['state'] ?? 0, Presence.from(c['pres']))];
+    myPres = Presence.from(m['myPres']) ?? Presence.none;
+    standby = m['standby'] as bool? ?? false;
+    restart = m['restart'] as bool? ?? false;
+    devId = m['devId'] as String? ?? '';
+    devs = [for (final d in (m['devs'] as List? ?? [])) Dev(d['id'], d['name'], d['me'] as bool? ?? false, d['main'] as bool? ?? false, d['online'] as bool? ?? false)];
+    final pr = m['pair'] as Map? ?? const {};
+    pairCode = pr['code'] as String? ?? '';
+    pairExp = (pr['exp'] as num?)?.toInt() ?? 0;
+    pairState = pr['state'] as String? ?? '';
     requests = [for (final r in (m['requests'] as List? ?? [])) Req(r['n'], r['pk'], r['fp'], Prof.fromJson(r['profile']))];
     me = Prof.fromJson(m['me']);
+    onChange?.call(this);
     notifyListeners();
   }
 
@@ -390,6 +451,27 @@ class Hush extends ChangeNotifier {
   void schedule(DateTime at, String text) => submit('/schedule ${at.millisecondsSinceEpoch ~/ 1000} $text');
   void unschedule(String id) => submit('/unschedule $id');
   void setAutoMedia(bool on) => submit('/automedia ${on ? 'on' : 'off'}');
+
+  /// Group picture (still or animated). null removes it.
+  void groupPic(String? path) => submit('/gpic ${path ?? '-'}');
+
+  // ---- mute
+  /// minutes: 0 = unmute, -1 = until I unmute.
+  void mute(int chatIndex, int minutes) => submit('/mute $chatIndex ${minutes < 0 ? 'forever' : minutes}');
+
+  // ---- what I'm doing
+  void setPresence(int status, int kind, String text, {bool timer = false, int? since}) {
+    final s = since ?? (timer ? DateTime.now().millisecondsSinceEpoch ~/ 1000 : 0);
+    submit('/presence $status $kind $s ${text.replaceAll('\n', ' ').trim()}');
+  }
+
+  // ---- linked devices
+  void pairNew() => submit('/pair_new');
+  void pairCancel() => submit('/pair_cancel');
+  void pairJoin(String code) => submit('/pair_join ${code.replaceAll(RegExp(r'\s+'), '')}');
+  void devRemove() => submit('/dev_remove');
+  void devName(String n) => submit('/dev_name $n');
+  void takeover({bool force = false}) => submit(force ? '/takeover force' : '/takeover');
 
   /// slot: av (picture), bn (banner), ef (video effect), wp (wallpaper). null path clears it.
   void setMedia(String slot, String? path) => submit('/pmedia $slot ${path ?? '-'}');

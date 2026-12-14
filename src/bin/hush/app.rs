@@ -32,6 +32,9 @@ pub struct Msg {
     /// A picture, video, audio clip or file the chat can show.
     #[serde(default)]
     pub file: Option<FileRef>,
+    /// How many extra times the same notice came in a row ("x3" in the chat).
+    #[serde(default)]
+    pub rep: u32,
 }
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
@@ -48,6 +51,8 @@ pub struct Convo {
     pub title: String,
     pub lines: Vec<Msg>,
     pub unread: u32,
+    /// Counts messages from other people, so the app can raise a notification for each one.
+    pub inc: u64,
 }
 
 pub enum Local {
@@ -59,6 +64,7 @@ pub enum Local {
     Err(String),
     ProfMedia { slot: String, res: std::result::Result<Vec<u8>, String> },
     Served(([u8; 32], [u8; 32])),
+    Synced,
 }
 
 struct Conn {
@@ -108,8 +114,7 @@ impl Out {
                 Kind::Offer(o) => enc(&Peer::Offer(o))?,
                 Kind::Get { fid, .. } => enc(&Peer::Get { fid })?,
                 Kind::Chunk(c) => enc(&Peer::Chunk(c))?,
-                Kind::Member { .. } => bail!("not applicable"),
-							  Kind::Leave => bail!("not applicable"),
+                Kind::Member { .. } | Kind::Leave => bail!("not applicable"),
             },
             Mode::Group { gid, key } => {
                 let blob = mk_sealed(&self.ident, key, &aad_for_group(gid), kind)?;
@@ -165,6 +170,24 @@ pub struct App {
     dirty: bool,
     want: HashMap<[u8; 32], Dl>,
     serving: HashSet<([u8; 32], [u8; 32])>,
+    /// This device's id (never leaves the device folder, differs between linked devices).
+    dev_id: String,
+    pres: HashMap<[u8; 32], Presence>,
+    pres_at: HashMap<[u8; 32], u64>,
+    /// Pairing code we handed out: (secret, expires, wrong tries).
+    pair: Option<([u8; 16], u64, u8)>,
+    pair_code: String,
+    /// Pairing we started on this (new) device: (their key, secret, expires).
+    pair_to: Option<([u8; 32], [u8; 16], u64)>,
+    pair_state: String,
+    pair_got: u8,
+    /// After pairing or being removed, this device must restart; the engine stays frozen.
+    paired: bool,
+    force_dial: bool,
+    /// Set after we were handed the main role: the matching chat history may follow.
+    hist_ok: bool,
+    sync_busy: u64,
+    rx: HashMap<u8, (u32, Vec<u8>)>,
 }
 
 /// A profile picture / banner / effect we are downloading from a contact.
@@ -233,6 +256,7 @@ impl App {
         loc: UnboundedSender<Local>,
         allowed: Arc<RwLock<HashSet<[u8; 32]>>>,
     ) -> App {
+        let dir2 = dir.clone();
         let mut a = App {
             ident,
             vault,
@@ -241,7 +265,7 @@ impl App {
             dir,
             loc,
             allowed,
-            convos: vec![Convo { key: None, title: "hush".into(), lines: vec![], unread: 0 }],
+            convos: vec![Convo { key: None, title: "hush".into(), lines: vec![], unread: 0, inc: 0 }],
             cur: 0,
             status: String::new(),
             my_addr: None,
@@ -263,6 +287,19 @@ impl App {
             dirty: false,
             want: HashMap::new(),
             serving: HashSet::new(),
+            dev_id: load_dev_id(&dir2),
+            pres: HashMap::new(),
+            pres_at: HashMap::new(),
+            pair: None,
+            pair_code: String::new(),
+            pair_to: None,
+            pair_state: String::new(),
+            pair_got: 0,
+            paired: false,
+            force_dial: false,
+            hist_ok: false,
+            sync_busy: 0,
+            rx: HashMap::new(),
         };
         let keys: Vec<Key> = a
             .vault
@@ -339,9 +376,22 @@ impl App {
                     Some(Key::Group(g)) => self.group(g).map(|g| (g.color, g.icon)).unwrap_or((0, 0)),
                     _ => (0, 0),
                 };
+                let (pres, gpic) = match &c.key {
+                    Some(Key::Dm(pk)) => (self.pres_json(pk), serde_json::Value::Null),
+                    Some(Key::Group(g)) => (
+                        serde_json::Value::Null,
+                        self.group(g)
+                            .and_then(|g| g.pic)
+                            .filter(|r| self.media_path(&r.hash).exists())
+                            .map(|r| json!(hex(&r.hash)))
+                            .unwrap_or(serde_json::Value::Null),
+                    ),
+                    _ => (serde_json::Value::Null, serde_json::Value::Null),
+                };
                 json!({"i":i,"title":c.title,"kind":kind(&c.key),"unread":c.unread,"online":online,"last":last,
                     "pk": match &c.key { Some(Key::Dm(pk)) => hex(pk), _ => String::new() },
-                    "ttl": self.ttl_of(&c.key), "gcolor": gcolor, "gicon": gicon})
+                    "ttl": self.ttl_of(&c.key), "gcolor": gcolor, "gicon": gicon,
+                    "mute": self.mute_left(&c.key), "inc": c.inc, "key": c.key.as_ref().map(key_str).unwrap_or_default(), "pres": pres, "gpic": gpic})
             })
             .collect();
         let lines: Vec<_> = self.convos[self.cur]
@@ -350,7 +400,7 @@ impl App {
             .rev()
             .take(300)
             .rev()
-            .map(|m| json!({"ts":m.ts,"who":m.who,"col":m.col,"text":m.text,"sys":m.sys,"file":m.file}))
+            .map(|m| json!({"ts":m.ts,"who":m.who,"col":m.col,"text":m.text,"sys":m.sys,"file":m.file,"rep":m.rep}))
             .collect();
         let me_h = hex(&self.ident.pk);
         let group = match &self.convos[self.cur].key {
@@ -366,7 +416,8 @@ impl App {
                     })
                     .collect();
                 let banned: Vec<_> = g.banned.iter().map(|b| json!({"pk":b,"name":self.name_hex(b)})).collect();
-                json!({"gid":g.gid,"name":g.name,"about":g.about,"color":g.color,"icon":g.icon,"shots":g.shots,
+                let pic = g.pic.as_ref().filter(|r| self.media_path(&r.hash).exists()).map(|r| hex(&r.hash));
+                json!({"gid":g.gid,"name":g.name,"about":g.about,"color":g.color,"icon":g.icon,"shots":g.shots,"pic":pic,
                     "owner":g.owner,"role":role(&me_h),"legacy":g.owner.is_empty(),"members":members,"banned":banned})
             }),
             _ => None,
@@ -386,6 +437,7 @@ impl App {
             .contacts
             .iter()
             .map(|c| json!({"name":c.name,"fp":unhex32(&c.pk).map(|p| fp(&p)).unwrap_or_default(),"pk":c.pk,"state":c.state,
+                "pres": unhex32(&c.pk).map(|p| self.pres_json(&p)).unwrap_or(serde_json::Value::Null),
                 "profile": self.pjson(self.vault.profiles.get(&c.pk))}))
             .collect();
         let addr = self.my_addr.clone().unwrap_or_default();
@@ -396,6 +448,12 @@ impl App {
             "contacts": contacts, "convos": convos, "lines": lines, "requests": self.requests_json(),
             "group": group, "sched": sched, "blocked": people(&self.vault.blocked), "ignored": people(&self.vault.ignored),
             "autoMedia": !self.vault.no_auto_media,
+            "myPres": {"status":self.vault.pres.status,"kind":self.vault.pres.kind,"text":self.vault.pres.text,"since":self.vault.pres.since},
+            "standby": !self.active(), "devId": self.dev_id, "restart": self.paired,
+            "devs": self.vault.devs.iter().map(|d| json!({"id":d.id,"name":d.name,"me":d.id==self.dev_id,"main":d.id==self.vault.main,
+                "online": d.id != self.dev_id && self.by_peer.contains_key(&self.ident.pk)})).collect::<Vec<_>>(),
+            "pair": {"code": if self.pair.is_some() { self.pair_code.clone() } else { String::new() },
+                "exp": self.pair.map(|p| p.1).unwrap_or(0), "state": self.pair_state},
             "me": self.pjson(Some(&self.vault.profile))
         })
         .to_string()
@@ -436,7 +494,7 @@ impl App {
             return i;
         }
         let title = self.title(k);
-        self.convos.push(Convo { key: Some(k.clone()), title, lines: vec![], unread: 0 });
+        self.convos.push(Convo { key: Some(k.clone()), title, lines: vec![], unread: 0, inc: 0 });
         self.convos.len() - 1
     }
 
@@ -452,7 +510,12 @@ impl App {
         let unread = i != self.cur;
         let c = &mut self.convos[i];
         if sys && c.lines.last().map_or(false, |m| m.sys && m.text == text) {
-            return; // the same notice twice in a row is just noise
+            // the same notice again: count it instead of repeating it
+            if let Some(m) = c.lines.last_mut() {
+                m.rep = m.rep.saturating_add(1);
+            }
+            self.dirty = true;
+            return;
         }
         if dedupe
             && c.lines.iter().rev().take(300).any(|m| !m.sys && m.who == who && m.text == text && m.ts.abs_diff(ts) <= 5)
@@ -461,7 +524,10 @@ impl App {
         }
         let pos = c.lines.iter().rposition(|m| m.ts <= ts).map_or(0, |p| p + 1);
         let col = col_of(&who);
-        c.lines.insert(pos, Msg { ts, who, col, text, sys, file: None });
+        if !sys && who != "you" {
+            c.inc += 1;
+        }
+        c.lines.insert(pos, Msg { ts, who, col, text, sys, file: None, rep: 0 });
         if c.lines.len() > 2000 {
             c.lines.drain(..500);
         }
@@ -512,6 +578,9 @@ impl App {
     }
 
     fn save(&mut self) {
+        if self.paired {
+            return; // the account was replaced: wait for the restart
+        }
         self.refresh_allowed();
         if let Err(e) = self.store.save(&self.vault) {
             self.sys(&format!("could not save vault: {e}"));
@@ -693,6 +762,7 @@ impl App {
             removed,
             banned: g.banned.iter().filter_map(pk).collect(),
             muted: g.muted.iter().filter_map(|(p, u)| pk(p).map(|p| (p, *u))).collect(),
+            pic: g.pic.clone(),
         })
     }
 
@@ -795,12 +865,19 @@ impl App {
         gr.banned = banned;
         gr.muted = st.muted.iter().filter(|(_, u)| *u > t).map(|(p, u)| (hex(p), *u)).collect();
         gr.members = members;
+        gr.pic = st.pic.clone();
         if key_changes {
             gr.key = hex(&st.key);
             gr.epoch = st.epoch;
         }
         let new = gr.clone();
         self.save();
+        if let Some(r) = new.pic.clone() {
+            self.want_pic(peer, r);
+        }
+        if new.pic != old.pic {
+            self.gc_media();
+        }
         let by = self.name_of(&peer);
         let mut notes: Vec<String> = vec![];
         if new.name != old.name {
@@ -910,7 +987,10 @@ impl App {
         let text = format!("📎 {}", clean(&file.name));
         let c = &mut self.convos[i];
         let pos = c.lines.iter().rposition(|m| m.ts <= ts).map_or(0, |p| p + 1);
-        c.lines.insert(pos, Msg { ts: ts.min(now()), who, col, text, sys: false, file: Some(file) });
+        if who != "you" {
+            c.inc += 1;
+        }
+        c.lines.insert(pos, Msg { ts: ts.min(now()), who, col, text, sys: false, file: Some(file), rep: 0 });
         if unread {
             c.unread += 1;
         }
@@ -919,6 +999,9 @@ impl App {
 
     /// Send every scheduled message whose time has come.
     pub async fn run_sched(&mut self) -> bool {
+        if !self.active() || self.paired {
+            return false;
+        }
         let t = now();
         let due: Vec<Sched> = self.vault.sched.iter().filter(|s| s.at <= t).cloned().collect();
         if due.is_empty() {
@@ -959,6 +1042,10 @@ impl App {
                     self.want.retain(|_, d| d.from != c.peer);
                     if self.by_peer.get(&c.peer) == Some(&id) {
                         self.by_peer.remove(&c.peer);
+                        self.pres.remove(&c.peer);
+                        if c.peer == self.ident.pk {
+                            return; // our other device: no chat for it
+                        }
                         let n = self.name_of(&c.peer);
                         self.push(&Key::Dm(c.peer), "", &format!("○ {n} disconnected"), true);
                     }
@@ -966,6 +1053,14 @@ impl App {
             }
             Ev::Fail { peer, why } => {
                 self.dialing.remove(&peer);
+                if peer == self.ident.pk {
+                    return; // our other device is just offline
+                }
+                if matches!(self.pair_to, Some((p, _, _)) if p == peer) {
+                    self.pair_to = None;
+                    self.pair_state = format!("failed: could not reach the other device ({})", clean(&why));
+                    return;
+                }
                 let n = self.name_of(&peer);
                 self.sys(&format!("could not reach {n}: {}", clean(&why)));
             }
@@ -974,8 +1069,37 @@ impl App {
 
     fn on_up(&mut self, id: u64, peer: [u8; 32], link: Link, inbound: bool) {
         self.dialing.remove(&peer);
+        if self.paired {
+            return;
+        }
+        if peer == self.ident.pk {
+            // another device holding this account: only if we linked it ourselves
+            if self.sibling().is_none() {
+                return;
+            }
+            if let Some(old) = self.by_peer.get(&peer).copied() {
+                self.conns.remove(&old);
+            }
+            self.conns.insert(id, Conn { peer, link, initiator: peer });
+            self.by_peer.insert(peer, id);
+            self.send_hello();
+            return;
+        }
+        if !self.active() {
+            return; // standby: only our other device may connect
+        }
         if self.is_blocked(&peer) {
             return; // blocked people cannot reach us at all
+        }
+        if let Some((pk, secret, _)) = self.pair_to {
+            if pk == peer {
+                let name: String = "New device".into();
+                self.conns.insert(id, Conn { peer, link, initiator: self.ident.pk });
+                self.by_peer.insert(peer, id);
+                self.pair_state = "waiting".into();
+                self.send_to(peer, &Peer::Pair { secret, dev: self.dev_id.clone(), name, addr: self.my_addr.clone() });
+                return;
+            }
         }
         let listed = self.is_listed(&peer);
         if !listed && self.conns.values().filter(|c| !self.is_listed(&c.peer)).count() >= 8 {
@@ -1023,6 +1147,9 @@ impl App {
             }
         }
         self.send_profile(peer);
+        if self.is_contact(&peer) {
+            self.send_presence(peer);
+        }
         if let Some(q) = self.pending.remove(&peer) {
             for f in q {
                 link.try_send(f);
@@ -1060,7 +1187,13 @@ impl App {
         if self.is_blocked(&peer) {
             return;
         }
-        let open = matches!(p, Peer::Req { .. } | Peer::Accept | Peer::Profile(_));
+        if peer == me {
+            self.on_sibling(p).await;
+            return;
+        }
+        let pairing = self.pair_to.map_or(false, |(pk, _, _)| pk == peer)
+            && matches!(p, Peer::Blob { kind: 1, .. } | Peer::Blob { kind: 3, .. } | Peer::PairNo);
+        let open = matches!(p, Peer::Req { .. } | Peer::Accept | Peer::Profile(_) | Peer::Pair { .. }) || pairing;
         let grp = matches!(p, Peer::Sealed { .. } | Peer::GroupSync(_) | Peer::Kicked { .. });
         // group frames only from group members; everything private only from friends
         if !(open || (grp && self.trusted(&peer)) || self.is_contact(&peer)) {
@@ -1089,6 +1222,18 @@ impl App {
             Peer::PData { hash, idx, last, data } => self.on_pdata(peer, hash, idx, last, data),
             Peer::GroupSync(st) => self.on_group_sync(peer, st),
             Peer::Kicked { gid, ban } => self.on_kicked(peer, gid, ban),
+            Peer::Presence(p) => self.on_presence(peer, p),
+            Peer::Pair { secret, dev, name, addr } => self.on_pair(peer, secret, dev, name, addr),
+            Peer::PairNo => {
+                self.pair_to = None;
+                self.pair_state = "failed: the code was wrong, used or expired".into();
+            }
+            Peer::Blob { kind, idx, last, data } if pairing => {
+                if let Some(d) = self.rx_blob(kind, idx, last, data) {
+                    self.on_pair_blob(peer, kind, d);
+                }
+            }
+            Peer::Blob { .. } | Peer::DevHello { .. } | Peer::TakeOver => {}
             Peer::Unfriend => {
                 if self.is_contact(&peer) {
                     let n = self.name_of(&peer);
@@ -1294,6 +1439,9 @@ impl App {
 
     /// Write chat history (encrypted) if anything changed. Returns true if messages were pruned.
     pub fn flush(&mut self) -> bool {
+        if self.paired {
+            return false;
+        }
         let pruned = self.prune();
         if !self.dirty {
             return pruned;
@@ -1436,6 +1584,11 @@ impl App {
                 v.push(m.hash);
             }
         }
+        for g in &self.vault.groups {
+            if let Some(r) = &g.pic {
+                v.push(r.hash);
+            }
+        }
         v
     }
 
@@ -1520,11 +1673,12 @@ impl App {
     }
 
     fn on_pget(&mut self, peer: [u8; 32], hash: [u8; 32]) {
-        if !self.is_contact(&peer) {
-            return;
-        }
-        let p = &self.vault.profile;
-        if !p.refs().iter().any(|m| matches!(m, Some(r) if r.hash == hash)) {
+        let mine = self.is_contact(&peer) && self.vault.profile.refs().iter().any(|m| matches!(m, Some(r) if r.hash == hash));
+        let ph = hex(&peer);
+        let gpic = self.vault.groups.iter().any(|g| {
+            g.pic.as_ref().map_or(false, |r| r.hash == hash) && g.members.iter().any(|m| m.pk == ph) && !g.banned.contains(&ph)
+        });
+        if !(mine || gpic) {
             return;
         }
         let Some(link) = self.by_peer.get(&peer).and_then(|id| self.conns.get(id)).map(|c| c.link.clone()) else { return };
@@ -1725,6 +1879,7 @@ impl App {
                     self.dial(pk, addr);
                 }
             }
+            Local::Synced => self.sync_busy = 0,
             Local::Served(k) => {
                 self.serving.remove(&k);
             }
@@ -1739,6 +1894,16 @@ impl App {
                     let r = MediaRef { hash, size: data.len() as u32 };
                     if let Err(e) = self.write_media(&hash, &data) {
                         self.note(&format!("error: {e}"));
+                        return;
+                    }
+                    if let Some(gh) = slot.strip_prefix("gp:") {
+                        if let Some(gid) = unhex(gh).ok().and_then(|v| <[u8; 16]>::try_from(v).ok()) {
+                            let me = hex(&self.ident.pk);
+                            if self.vault.groups.iter().any(|g| g.gid == gh && g.is_admin(&me)) {
+                                self.edit_group(gid, vec![], |g| g.pic = Some(r));
+                                self.gc_media();
+                            }
+                        }
                         return;
                     }
                     let p = &mut self.vault.profile;
@@ -1831,6 +1996,13 @@ impl App {
     }
 
     pub async fn on_tick(&mut self) {
+        if self.paired {
+            return;
+        }
+        self.tick_devices();
+        if !self.active() {
+            return; // standby: no contact, group or server links
+        }
         // reconnect: servers with joined channels, group peers with known addresses
         let servers: Vec<String> = self.vault.chans.iter().map(|c| c.server.clone()).collect::<HashSet<_>>().into_iter().collect();
         for s in servers {
@@ -1858,6 +2030,10 @@ impl App {
     }
 
     async fn send_text(&mut self, text: String) {
+        if !self.active() {
+            self.note("This device is in standby. Messages arrive on your main device; tap “Make this device main” in Settings → Devices to chat here.");
+            return;
+        }
         let text: String = text.chars().take(MAX_TEXT).collect();
         let Some(key) = self.convos[self.cur].key.clone() else {
             self.note("Open a chat first.");
@@ -2245,6 +2421,138 @@ impl App {
                 self.vault.requests.remove(n - 1);
                 self.save();
             }
+            "mute" => {
+                let i: usize = a.get(1).ok_or_else(|| anyhow!("usage: /mute <chat> <minutes|forever|0>"))?.parse()?;
+                let key = self.convos.get(i).and_then(|c| c.key.clone()).ok_or_else(|| anyhow!("unknown chat"))?;
+                let ks = key_str(&key);
+                match a.get(2).copied().unwrap_or("0") {
+                    "forever" => {
+                        self.vault.mutes.insert(ks, FOREVER);
+                    }
+                    m => {
+                        let mins: u64 = m.parse()?;
+                        if mins == 0 {
+                            self.vault.mutes.remove(&ks);
+                        } else {
+                            self.vault.mutes.insert(ks, now() + mins.min(525_600) * 60);
+                        }
+                    }
+                }
+                self.save();
+            }
+            "gpic" => {
+                let g = self.admin_group()?;
+                let rest = line[1..].trim_start()[4..].trim().trim_matches('"').to_string();
+                if rest.is_empty() {
+                    bail!("usage: /gpic <path|->");
+                }
+                let gid = unhex(&g.gid).ok().and_then(|v| <[u8; 16]>::try_from(v).ok()).ok_or_else(|| anyhow!("bad group"))?;
+                if rest == "-" {
+                    self.edit_group(gid, vec![], |g| g.pic = None);
+                    self.gc_media();
+                    return Ok(());
+                }
+                let tx = self.loc.clone();
+                let slot = format!("gp:{}", g.gid);
+                self.media_err.clear();
+                tokio::task::spawn_blocking(move || {
+                    let r = (|| -> std::result::Result<Vec<u8>, String> {
+                        use std::io::Read;
+                        let mut f = std::fs::File::open(&rest).map_err(|e| e.to_string())?;
+                        let mut buf = Vec::new();
+                        Read::take(&mut f, media::MAX_AVATAR as u64 + 1).read_to_end(&mut buf).map_err(|e| e.to_string())?;
+                        media::prepare(buf, false, media::MAX_AVATAR).map_err(|e| e.to_string())
+                    })();
+                    let _ = tx.send(Local::ProfMedia { slot, res: r });
+                });
+            }
+            "presence" => {
+                let rest = line[1..].trim_start()[8..].trim();
+                let mut it = rest.splitn(4, char::is_whitespace);
+                let status: u8 = it.next().unwrap_or("0").parse()?;
+                let kind: u8 = it.next().unwrap_or("0").parse()?;
+                let since: u64 = it.next().unwrap_or("0").parse()?;
+                let mut p = Presence { status, kind, text: it.next().unwrap_or("").trim().to_string(), since };
+                p.sanitize();
+                if p != self.vault.pres {
+                    self.vault.pres = p;
+                    self.save();
+                    self.broadcast_presence();
+                }
+            }
+            "pair_new" => {
+                if self.vault.devs.len() >= 2 {
+                    bail!("two devices are already linked");
+                }
+                let addr = self
+                    .my_addr
+                    .clone()
+                    .ok_or_else(|| anyhow!("your private address is not ready yet; wait until the home card says you are reachable"))?;
+                let s: [u8; 16] = rand_bytes();
+                self.pair = Some((s, now() + 600, 0));
+                self.pair_code = format!("hushpair:{}@{}#{}", hex(&self.ident.pk), addr, hex(&s));
+                self.pair_state.clear();
+            }
+            "pair_cancel" => {
+                self.pair = None;
+                self.pair_to = None;
+                self.pair_state.clear();
+            }
+            "pair_join" => {
+                let code = a.get(1).ok_or_else(|| anyhow!("paste the pairing code"))?.to_string();
+                self.pair_join(&code)?;
+            }
+            "dev_name" => {
+                let name: String = clean(line[1..].trim_start()[8..].trim()).chars().take(24).collect();
+                let id = self.dev_id.clone();
+                if let Some(d) = self.vault.devs.iter_mut().find(|d| d.id == id) {
+                    if !name.is_empty() {
+                        d.name = name;
+                    }
+                    self.save();
+                    self.send_hello();
+                }
+            }
+            "dev_remove" => {
+                if !self.active() {
+                    bail!("do this on the main device");
+                }
+                if self.sibling().is_none() {
+                    bail!("no other device is linked");
+                }
+                let own = self.ident.pk;
+                if self.by_peer.contains_key(&own) {
+                    self.send_blob(own, vec![(4, vec![])]);
+                }
+                self.vault.devs.clear();
+                self.vault.main.clear();
+                self.vault.main_ts = 0;
+                self.force_dial = false;
+                self.save();
+                self.by_peer.remove(&own);
+                self.conns.retain(|_, c| c.peer != own);
+                self.sys("The other device was unlinked.");
+            }
+            "takeover" => {
+                let Some(sib) = self.sibling() else { bail!("no other device is linked") };
+                if self.active() {
+                    bail!("this device is already the main device");
+                }
+                if a.get(1) == Some(&"force") {
+                    self.vault.main = self.dev_id.clone();
+                    self.vault.main_ts = now();
+                    self.force_dial = true;
+                    self.save();
+                    self.send_hello();
+                    self.on_tick().await;
+                    self.note(&format!("This device is now the main device. If “{}” was changed meanwhile, its newest changes are lost.", sib.name));
+                } else if self.by_peer.contains_key(&self.ident.pk) {
+                    self.send_to(self.ident.pk, &Peer::TakeOver);
+                    self.note("Asking your other device to hand over…");
+                } else {
+                    bail!("your other device is not reachable right now");
+                }
+            }
             "ttl" => {
                 let secs: u32 = a.get(1).ok_or_else(|| anyhow!("usage: /ttl <seconds>"))?.parse()?;
                 let key = self.convos[self.cur].key.clone().ok_or_else(|| anyhow!("open a chat first"))?;
@@ -2451,13 +2759,13 @@ impl App {
                     p.color = if n == 0 { 0 } else { (n as u32) | 0xFF00_0000 };
                 }
                 if let Some(n) = v["font"].as_u64() {
-                    p.font = n.min(8) as u8;
+                    p.font = n.min(63) as u8;
                 }
                 if let Some(n) = v["fx"].as_u64() {
-                    p.fx = n.min(8) as u8;
+                    p.fx = n.min(31) as u8;
                 }
                 if let Some(n) = v["deco"].as_u64() {
-                    p.deco = n.min(24) as u8;
+                    p.deco = n.min(63) as u8;
                 }
                 if let Some(n) = v["ptheme"].as_u64() {
                     p.ptheme = n.min(24) as u8;
@@ -2604,5 +2912,486 @@ pub async fn tor_task(dir: PathBuf, port: u16, host: bool, tx: UnboundedSender<L
         Err(e) => {
             let _ = tx.send(Local::Tor(Err(e.to_string())));
         }
+    }
+}
+
+// ---------------------------------------------------------------- 0.6.5: mute, presence, devices
+
+/// A mute that never ends (year 2100).
+const FOREVER: u64 = 4_102_444_800;
+
+fn load_dev_id(dir: &PathBuf) -> String {
+    let p = dir.join("device.id");
+    if let Ok(s) = std::fs::read_to_string(&p) {
+        let s = s.trim().to_string();
+        if valid_dev(&s) {
+            return s;
+        }
+    }
+    let r: [u8; 8] = rand_bytes();
+    let id = hex(&r);
+    let _ = write_private(&p, id.as_bytes());
+    id
+}
+
+fn valid_dev(s: &str) -> bool {
+    s.len() == 16 && s.chars().all(|c| c.is_ascii_hexdigit())
+}
+
+fn ct_eq(a: &[u8], b: &[u8]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).fold(0u8, |x, (p, q)| x | (p ^ q)) == 0
+}
+
+fn good_addr(a: &str) -> bool {
+    a.len() < 200 && a.contains(':') && !a.contains(char::is_whitespace)
+}
+
+impl App {
+    fn mute_left(&self, k: &Option<Key>) -> u64 {
+        match k {
+            Some(k) => self.vault.mutes.get(&key_str(k)).copied().filter(|u| *u > now()).unwrap_or(0),
+            None => 0,
+        }
+    }
+
+    fn pres_json(&self, pk: &[u8; 32]) -> serde_json::Value {
+        match self.pres.get(pk) {
+            Some(p) if p.status != 3 => serde_json::json!({"status":p.status,"kind":p.kind,"text":p.text,"since":p.since}),
+            _ => serde_json::Value::Null,
+        }
+    }
+
+    fn send_presence(&self, peer: [u8; 32]) {
+        if self.active() {
+            self.send_to(peer, &Peer::Presence(self.vault.pres.clone()));
+        }
+    }
+
+    fn broadcast_presence(&self) {
+        let peers: Vec<[u8; 32]> = self.vault.contacts.iter().filter(|c| c.state == 0).filter_map(|c| unhex32(&c.pk).ok()).collect();
+        for p in peers {
+            if !self.is_blocked(&p) {
+                self.send_presence(p);
+            }
+        }
+    }
+
+    fn on_presence(&mut self, peer: [u8; 32], mut p: Presence) {
+        let t = now();
+        if self.pres_at.get(&peer).map_or(false, |l| t.saturating_sub(*l) < 1) {
+            return; // at most one update a second from anybody
+        }
+        self.pres_at.insert(peer, t);
+        p.sanitize();
+        if p.status == 3 {
+            self.pres.remove(&peer);
+        } else {
+            self.pres.insert(peer, p);
+        }
+    }
+
+    // ---- linked devices
+
+    fn active(&self) -> bool {
+        self.vault.main.is_empty() || self.vault.main == self.dev_id
+    }
+
+    fn sibling(&self) -> Option<Dev> {
+        if self.vault.devs.len() != 2 {
+            return None;
+        }
+        self.vault.devs.iter().find(|d| d.id != self.dev_id).cloned()
+    }
+
+    fn dev_label(&self) -> String {
+        self.vault.devs.iter().find(|d| d.id == self.dev_id).map(|d| d.name.clone()).unwrap_or_else(|| "This device".into())
+    }
+
+    fn send_hello(&self) {
+        let own = self.ident.pk;
+        self.send_to(
+            own,
+            &Peer::DevHello { main: self.vault.main.clone(), main_ts: self.vault.main_ts, name: self.dev_label(), addr: self.my_addr.clone() },
+        );
+    }
+
+    fn tick_devices(&mut self) {
+        let t = now();
+        if matches!(self.pair, Some((_, exp, _)) if t > exp) {
+            self.pair = None;
+        }
+        if matches!(self.pair_to, Some((_, _, exp)) if t > exp) {
+            self.pair_to = None;
+            if self.pair_state != "done" {
+                self.pair_state = "failed: timed out".into();
+            }
+        }
+        self.vault.mutes.retain(|_, u| *u > t);
+        let Some(sib) = self.sibling() else { return };
+        // keep our own address in the shared list
+        if let Some(a) = self.my_addr.clone() {
+            let id = self.dev_id.clone();
+            if let Some(d) = self.vault.devs.iter_mut().find(|d| d.id == id) {
+                if d.addr.as_ref() != Some(&a) {
+                    d.addr = Some(a);
+                    self.save();
+                }
+            }
+        }
+        // the standby device (or one that just took over by force) calls the other one
+        if !self.active() || self.force_dial {
+            if let Some(a) = sib.addr {
+                let own = self.ident.pk;
+                self.dial(own, a);
+            }
+        }
+        if self.active() && self.by_peer.contains_key(&self.ident.pk) {
+            self.push_state();
+        }
+    }
+
+    /// Send the whole account and the chats to our other device (main device only).
+    fn push_state(&mut self) {
+        let own = self.ident.pk;
+        let t = now();
+        if !self.active() || self.paired || !self.by_peer.contains_key(&own) || t.saturating_sub(self.sync_busy) < 15 && self.sync_busy != 0 {
+            return;
+        }
+        let Ok(v) = serde_json::to_vec(&self.vault) else { return };
+        let h = self.history_bytes();
+        self.sync_busy = t;
+        self.send_blob(own, vec![(2, v), (3, h)]);
+    }
+
+    fn history_bytes(&self) -> Vec<u8> {
+        let mut map: HashMap<String, &[Msg]> = HashMap::new();
+        for c in &self.convos {
+            if let Some(k) = &c.key {
+                let n = c.lines.len();
+                map.insert(key_str(k), &c.lines[n.saturating_sub(500)..]);
+            }
+        }
+        serde_json::to_vec(&map).unwrap_or_else(|_| b"{}".to_vec())
+    }
+
+    fn put_history(&mut self, pt: &[u8]) {
+        let r = self.store.seal_aux("history", pt).and_then(|blob| {
+            let mut out = b"HHS1".to_vec();
+            out.extend(blob);
+            write_private(&self.store.aux_path("history.bin"), &out)
+        });
+        if let Err(e) = r {
+            self.sys(&format!("could not save history: {e}"));
+        }
+    }
+
+    fn apply_history(&mut self, pt: &[u8]) {
+        let Ok(map) = serde_json::from_slice::<HashMap<String, Vec<Msg>>>(pt) else { return };
+        for (k, lines) in map {
+            let Some(key) = parse_key(&k) else { continue };
+            let i = self.idx_of(&key);
+            self.convos[i].lines = lines;
+        }
+        self.dirty = true;
+    }
+
+    /// Send pieces of data (kind, bytes) over one link, in order, without blocking the engine.
+    fn send_blob(&self, peer: [u8; 32], parts: Vec<(u8, Vec<u8>)>) {
+        let Some(link) = self.by_peer.get(&peer).and_then(|id| self.conns.get(id)).map(|c| c.link.clone()) else { return };
+        let tx = self.loc.clone();
+        tokio::spawn(async move {
+            'all: for (kind, data) in parts {
+                if data.is_empty() {
+                    if let Ok(f) = enc(&Peer::Blob { kind, idx: 0, last: true, data: vec![] }) {
+                        if link.send(f).await.is_err() {
+                            break 'all;
+                        }
+                    }
+                    continue;
+                }
+                let total = data.len();
+                for (i, ch) in data.chunks(CHUNK).enumerate() {
+                    let last = (i + 1) * CHUNK >= total;
+                    let Ok(f) = enc(&Peer::Blob { kind, idx: i as u32, last, data: ch.to_vec() }) else { break 'all };
+                    if link.send(f).await.is_err() {
+                        break 'all;
+                    }
+                }
+            }
+            let _ = tx.send(Local::Synced);
+        });
+    }
+
+    /// Collect pieces; returns the whole thing after the last one. Anything odd drops it.
+    fn rx_blob(&mut self, kind: u8, idx: u32, last: bool, data: Vec<u8>) -> Option<Vec<u8>> {
+        let cap: usize = match kind {
+            1 | 2 => 8 << 20,
+            3 => 32 << 20,
+            4 => 0,
+            _ => return None,
+        };
+        let (next, buf) = self.rx.entry(kind).or_insert((0, Vec::new()));
+        if idx != *next || data.len() > CHUNK || buf.len() + data.len() > cap {
+            self.rx.remove(&kind);
+            return None;
+        }
+        buf.extend_from_slice(&data);
+        *next += 1;
+        if !last {
+            return None;
+        }
+        self.rx.remove(&kind).map(|(_, b)| b)
+    }
+
+    fn pair_join(&mut self, code: &str) -> Result<()> {
+        let c = code.trim();
+        let c = c.strip_prefix("hushpair:").unwrap_or(c);
+        let (rest, sec) = c.split_once('#').ok_or_else(|| anyhow!("that is not a pairing code"))?;
+        let (pkh, addr) = rest.split_once('@').ok_or_else(|| anyhow!("that is not a pairing code"))?;
+        let pk = unhex32(pkh.trim())?;
+        let secret: [u8; 16] = unhex(sec.trim())?.try_into().map_err(|_| anyhow!("that is not a pairing code"))?;
+        if pk == self.ident.pk {
+            bail!("that code belongs to this device");
+        }
+        if !self.vault.devs.is_empty() {
+            bail!("this device is already linked");
+        }
+        if !self.vault.contacts.is_empty() || !self.vault.groups.is_empty() {
+            bail!("linking replaces this account, so it only works on a fresh account with no friends or groups");
+        }
+        if !good_addr(addr.trim()) {
+            bail!("that code has no usable address");
+        }
+        self.pair_to = Some((pk, secret, now() + 180));
+        self.pair_state = "connecting".into();
+        self.pair_got = 0;
+        self.dial(pk, addr.trim().to_string());
+        Ok(())
+    }
+
+    /// A new device presents the code from our screen.
+    fn on_pair(&mut self, peer: [u8; 32], secret: [u8; 16], dev: String, name: String, addr: Option<String>) {
+        let ok = match &mut self.pair {
+            Some((s, exp, tries)) if now() <= *exp && *tries < 5 => {
+                *tries += 1;
+                ct_eq(&s[..], &secret)
+            }
+            _ => false,
+        };
+        if matches!(self.pair, Some((_, _, t)) if t >= 5) {
+            self.pair = None;
+        }
+        if !ok || self.vault.devs.len() >= 2 || !valid_dev(&dev) || dev == self.dev_id || self.paired {
+            self.send_to(peer, &Peer::PairNo);
+            return;
+        }
+        self.pair = None;
+        let mine = self.dev_label_or_default();
+        if self.vault.devs.is_empty() {
+            self.vault.devs.push(Dev { id: self.dev_id.clone(), name: mine, addr: self.my_addr.clone() });
+        }
+        let nm: String = clean(&name).chars().take(24).collect();
+        self.vault.devs.push(Dev { id: dev, name: if nm.is_empty() { "New device".into() } else { nm }, addr: addr.filter(|a| good_addr(a)) });
+        if self.vault.main.is_empty() {
+            self.vault.main = self.dev_id.clone();
+            self.vault.main_ts = now();
+        }
+        self.save();
+        self.flush();
+        let (Ok(v), h) = (serde_json::to_vec(&self.vault), self.history_bytes()) else { return };
+        self.send_blob(peer, vec![(1, v), (3, h)]);
+        self.sys("A new device was linked to your account.");
+    }
+
+    fn dev_label_or_default(&self) -> String {
+        let l = self.dev_label();
+        if l == "This device" {
+            "First device".into()
+        } else {
+            l
+        }
+    }
+
+    /// Pieces from the device we are joining.
+    fn on_pair_blob(&mut self, peer: [u8; 32], kind: u8, data: Vec<u8>) {
+        let Some((apk, _, _)) = self.pair_to else { return };
+        if apk != peer {
+            return;
+        }
+        if kind == 1 {
+            let Ok(v) = serde_json::from_slice::<Vault>(&data) else {
+                self.pair_state = "failed: the account data was damaged".into();
+                return;
+            };
+            let good = v.ident().map(|i| i.pk == apk).unwrap_or(false) && v.devs.len() == 2 && v.devs.iter().any(|d| d.id == self.dev_id);
+            if !good {
+                self.pair_state = "failed: the other device sent something unexpected".into();
+                self.pair_to = None;
+                return;
+            }
+            if let Err(e) = self.store.save(&v) {
+                self.pair_state = format!("failed: could not save ({e})");
+                return;
+            }
+            self.vault = v;
+            self.paired = true; // frozen until the app restarts with the new account
+            self.pair_got |= 1;
+        } else if kind == 3 {
+            self.put_history(&data);
+            self.pair_got |= 2;
+        }
+        if self.pair_got == 3 {
+            self.pair_state = "done".into();
+            self.pair_to = None;
+        }
+    }
+
+    /// Frames from our other device.
+    async fn on_sibling(&mut self, p: Peer) {
+        let Some(sib) = self.sibling() else { return };
+        let own = self.ident.pk;
+        match p {
+            Peer::DevHello { main, main_ts, name, addr } => {
+                self.force_dial = false;
+                let mut changed = false;
+                if let Some(d) = self.vault.devs.iter_mut().find(|d| d.id == sib.id) {
+                    let nm: String = clean(&name).chars().take(24).collect();
+                    if !nm.is_empty() && d.name != nm {
+                        d.name = nm;
+                        changed = true;
+                    }
+                    if let Some(a) = addr.filter(|a| good_addr(a)) {
+                        if d.addr.as_ref() != Some(&a) {
+                            d.addr = Some(a);
+                            changed = true;
+                        }
+                    }
+                }
+                if main_ts > self.vault.main_ts && self.vault.devs.iter().any(|d| d.id == main) && valid_dev(&main) {
+                    self.vault.main = main;
+                    self.vault.main_ts = main_ts;
+                    changed = true;
+                    if !self.active() {
+                        self.go_standby();
+                    }
+                }
+                if changed {
+                    self.save();
+                }
+                if self.active() {
+                    self.send_hello();
+                    self.sync_busy = 0;
+                    self.push_state();
+                }
+            }
+            Peer::TakeOver => {
+                if self.active() {
+                    self.flush();
+                    self.vault.main = sib.id.clone();
+                    self.vault.main_ts = now().max(self.vault.main_ts + 1);
+                    self.save();
+                    self.sync_busy = 0;
+                    // push first (it still counts as "main" for this one send), then step back
+                    let (Ok(v), h) = (serde_json::to_vec(&self.vault), self.history_bytes()) else { return };
+                    self.send_blob(own, vec![(2, v), (3, h)]);
+                    self.go_standby();
+                    self.sys(&format!("“{}” is now the main device.", sib.name));
+                }
+            }
+            Peer::Blob { kind, idx, last, data } => {
+                let Some(d) = self.rx_blob(kind, idx, last, data) else { return };
+                match kind {
+                    2 if !self.active() => {
+                        let Ok(mut v) = serde_json::from_slice::<Vault>(&d) else { return };
+                        let id = self.dev_id.clone();
+                        if v.seed != self.vault.seed || !v.devs.iter().any(|x| x.id == id) {
+                            return;
+                        }
+                        if let Some(x) = v.devs.iter_mut().find(|x| x.id == id) {
+                            x.addr = self.my_addr.clone();
+                        }
+                        let was_active = self.active();
+                        v.tz = self.vault.tz;
+                        self.vault = v;
+                        self.save();
+                        self.rebuild();
+                        if self.active() && !was_active {
+                            // we were handed the main role: start talking to friends now
+                            self.hist_ok = true;
+                            self.on_tick().await;
+                        }
+                    }
+                    3 if !self.active() || self.hist_ok => {
+                        self.hist_ok = false;
+                        self.put_history(&d);
+                        self.apply_history(&d);
+                    }
+                    4 => self.wipe_self(),
+                    _ => {}
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn go_standby(&mut self) {
+        let own = self.ident.pk;
+        self.conns.retain(|_, c| c.peer == own);
+        self.by_peer.retain(|p, _| *p == own);
+        self.dialing.retain(|p| *p == own);
+        self.pres.clear();
+    }
+
+    /// Make the conversation list match the (new) vault, keeping what is already loaded.
+    fn rebuild(&mut self) {
+        let cur_key = self.convos.get(self.cur).and_then(|c| c.key.clone());
+        let mut keys: Vec<Key> = self
+            .vault
+            .contacts
+            .iter()
+            .filter_map(|c| unhex32(&c.pk).ok().map(Key::Dm))
+            .chain(self.vault.groups.iter().filter_map(|g| unhex(&g.gid).ok().and_then(|v| <[u8; 16]>::try_from(v).ok()).map(Key::Group)))
+            .chain(self.vault.chans.iter().map(|c| Key::Chan(c.server.clone(), c.name.clone())))
+            .collect();
+        keys.dedup();
+        self.convos.retain(|c| match &c.key {
+            None => true,
+            Some(k) => keys.contains(k),
+        });
+        for k in &keys {
+            self.idx_of(k);
+        }
+        for i in 1..self.convos.len() {
+            if let Some(k) = self.convos[i].key.clone() {
+                self.convos[i].title = self.title(&k);
+            }
+        }
+        self.cur = cur_key.and_then(|k| self.convos.iter().position(|c| c.key.as_ref() == Some(&k))).unwrap_or(0);
+        self.refresh_allowed();
+        self.dirty = true;
+    }
+
+    fn want_pic(&mut self, peer: [u8; 32], r: MediaRef) {
+        if r.size == 0 || r.size as usize > media::MAX_AVATAR || self.media_path(&r.hash).exists() || self.want.contains_key(&r.hash) || self.want.len() >= 6 {
+            return;
+        }
+        self.want.insert(r.hash, Dl { from: peer, size: r.size as usize, cap: media::MAX_AVATAR, video: false, next: 0, buf: Vec::new() });
+        self.send_to(peer, &Peer::PGet { hash: r.hash });
+    }
+
+    /// This device was unlinked: forget the account so it is no longer "you".
+    fn wipe_self(&mut self) {
+        let seed: [u8; 32] = rand_bytes();
+        let fresh = Vault { seed: hex(&seed), tz: self.vault.tz, ..Default::default() };
+        let _ = self.store.save(&fresh);
+        self.vault = fresh;
+        let _ = std::fs::remove_file(self.store.aux_path("history.bin"));
+        for d in ["media", "downloads", "sent"] {
+            let _ = std::fs::remove_dir_all(self.dir.join(d));
+        }
+        self.conns.clear();
+        self.by_peer.clear();
+        self.paired = true;
+        self.pair_state = "removed".into();
     }
 }

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/cupertino.dart';
+import 'widgets.dart' show HushTransitions;
 
 /// How surfaces are drawn: solid, frosted glass (soft, matte) or liquid glass (clear, glossy edges).
 enum GlassKind { none, frosted, liquid }
@@ -105,12 +106,14 @@ class HushTheme {
       snackBarTheme: SnackBarThemeData(behavior: SnackBarBehavior.floating, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14))),
       bottomSheetTheme: const BottomSheetThemeData(shape: RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(28)))),
       pageTransitionsTheme: const PageTransitionsTheme(builders: {
-        TargetPlatform.android: ZoomPageTransitionsBuilder(),
+        TargetPlatform.android: HushTransitions(),
         TargetPlatform.iOS: CupertinoPageTransitionsBuilder(),
-        TargetPlatform.linux: ZoomPageTransitionsBuilder(),
-        TargetPlatform.windows: ZoomPageTransitionsBuilder(),
+        TargetPlatform.linux: HushTransitions(),
+        TargetPlatform.windows: HushTransitions(),
         TargetPlatform.macOS: CupertinoPageTransitionsBuilder(),
       }),
+      popupMenuTheme: PopupMenuThemeData(shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)), elevation: 6, popUpAnimationStyle: AnimationStyle(duration: const Duration(milliseconds: 260), reverseDuration: const Duration(milliseconds: 160), curve: Curves.easeOutCubic)),
+      dialogTheme: DialogThemeData(shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(28))),
     );
   }
 }

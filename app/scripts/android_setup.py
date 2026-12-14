@@ -80,6 +80,8 @@ if "IconDefault" not in m:
             "        </activity-alias>\n"
         )
     m = m.replace("</application>", aliases + "    </application>", 1)
+if "POST_NOTIFICATIONS" not in m:
+    m = m.replace("<application", '<uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>\n    <application', 1)
 if "WRITE_EXTERNAL_STORAGE" not in m:
     m = m.replace("<application", '<uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28"/>\n    <application', 1)
 open(MANIFEST, "w").write(m)
@@ -95,7 +97,12 @@ write(
     path,
     f'''package {pkg}
 
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.ComponentName
+import android.content.Intent
 import android.content.ContentUris
 import android.content.ContentValues
 import android.content.pm.PackageManager
@@ -130,6 +137,23 @@ class MainActivity : FlutterFragmentActivity() {{
                         result.success(null)
                     }}
                     "saveBackup" -> result.success(saveBackup(File(call.arguments as String)))
+                    "askNotif" -> {{
+                        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {{
+                            requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 7001)
+                        }}
+                        result.success(null)
+                    }}
+                    "notify" -> {{
+                        notifyMsg(
+                            call.argument<Int>("id") ?: 1,
+                            call.argument<String>("title") ?: "Hush",
+                            call.argument<String>("body") ?: "",
+                            call.argument<Boolean>("sound") ?: true,
+                            call.argument<Int>("vibe") ?: 1,
+                            call.argument<String>("tag") ?: ""
+                        )
+                        result.success(null)
+                    }}
                     else -> result.notImplemented()
                 }}
             }} catch (e: Exception) {{
@@ -149,6 +173,44 @@ class MainActivity : FlutterFragmentActivity() {{
         )
         state(want, true)
         for (n in iconNames) if (n != want) state(n, false)
+    }}
+
+    /** A local message notification. The channel carries the sound and vibration choice. */
+    private fun notifyMsg(id: Int, title: String, body: String, sound: Boolean, vibe: Int, tag: String) {{
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
+        val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
+        val v = vibe.coerceIn(0, 3)
+        val pattern = when (v) {{
+            1 -> longArrayOf(0, 150)
+            2 -> longArrayOf(0, 600)
+            else -> longArrayOf(0, 120, 100, 120)
+        }}
+        val chId = "msg_s" + (if (sound) 1 else 0) + "_v" + v
+        if (Build.VERSION.SDK_INT >= 26 && nm.getNotificationChannel(chId) == null) {{
+            val ch = NotificationChannel(chId, "Messages" + (if (sound) "" else " (silent)") + (if (v == 0) "" else " " + v), NotificationManager.IMPORTANCE_HIGH)
+            if (!sound) ch.setSound(null, null)
+            if (v == 0) ch.enableVibration(false) else {{ ch.enableVibration(true); ch.vibrationPattern = pattern }}
+            ch.lockscreenVisibility = Notification.VISIBILITY_PRIVATE
+            nm.createNotificationChannel(ch)
+        }}
+        val open = packageManager.getLaunchIntentForPackage(packageName) ?: return
+        open.flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        val pi = PendingIntent.getActivity(this, 0, open, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val b = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, chId) else Notification.Builder(this)
+        b.setSmallIcon(android.R.drawable.stat_notify_chat)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setAutoCancel(true)
+            .setContentIntent(pi)
+            .setCategory(Notification.CATEGORY_MESSAGE)
+            .setVisibility(Notification.VISIBILITY_PRIVATE)
+        if (Build.VERSION.SDK_INT < 26) {{
+            var d = 0
+            if (sound) d = d or Notification.DEFAULT_SOUND
+            if (v > 0) d = d or Notification.DEFAULT_VIBRATE
+            b.setDefaults(d)
+        }}
+        nm.notify(tag, id, b.build())
     }}
 
     /** Copies the (already encrypted) backup file to Downloads/Hush, replacing the older copy. */

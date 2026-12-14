@@ -16,8 +16,11 @@ import 'version.dart';
 import 'widgets.dart';
 
 class SettingsPage extends StatefulWidget {
-  const SettingsPage({super.key, this.welcome = false});
+  const SettingsPage({super.key, this.welcome = false, this.only});
   final bool welcome;
+
+  /// Show just one section: security, network, general or account (null = everything).
+  final String? only;
   @override
   State<SettingsPage> createState() => _SettingsPageState();
 }
@@ -107,13 +110,23 @@ class _SettingsPageState extends State<SettingsPage> {
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final tt = Theme.of(context).textTheme;
+    bool _s(String k) => widget.only == null || widget.only == k;
+    final title = widget.welcome
+        ? 'Secure your vault'
+        : switch (widget.only) {
+            'security' => 'Privacy and security',
+            'network' => 'Network and Tor',
+            'general' => 'General',
+            'account' => 'Backup and account',
+            _ => 'Settings',
+          };
     Widget head(String t) => Padding(padding: const EdgeInsets.fromLTRB(4, 24, 4, 10), child: Text(t, style: tt.titleSmall?.copyWith(color: cs.primary, fontWeight: FontWeight.w700)));
     final cur = Account.theme.value;
     final tor = Account.torMode;
     final decoy = Account.isDecoy;
     final h = Account.session;
     return Scaffold(
-      appBar: AppBar(title: Text(widget.welcome ? 'Secure your vault' : 'Settings')),
+      appBar: AppBar(title: Text(title)),
       body: Stack(children: [
         const HushBackdrop(),
         Center(
@@ -122,7 +135,7 @@ class _SettingsPageState extends State<SettingsPage> {
             child: ListView(padding: const EdgeInsets.fromLTRB(16, 0, 16, 32), children: [
               if (widget.welcome)
                 Reveal(child: Card(child: Padding(padding: const EdgeInsets.all(16), child: Text('Your account is ready. Add quick unlock below, or skip. You can change this anytime in Settings.', style: tt.bodyMedium)))),
-              if (!widget.welcome && h != null) ...[
+              if (!widget.welcome && h != null && widget.only == null) ...[
                 head('Profile'),
                 Reveal(
                   child: Card(
@@ -136,7 +149,7 @@ class _SettingsPageState extends State<SettingsPage> {
                   ),
                 ),
               ],
-              if (!decoy) ...[
+              if (!decoy && _s('security')) ...[
                 head('Security'),
                 Reveal(
                   delay: 60,
@@ -178,8 +191,8 @@ class _SettingsPageState extends State<SettingsPage> {
                 ),
               ],
               if (!widget.welcome) ...[
-                head('Appearance'),
-                Card(
+                if (widget.only == null) head('Appearance'),
+                if (widget.only == null) Card(
                   child: Column(children: [
                     ListTile(
                       leading: CircleAvatar(backgroundColor: cur.seed, radius: 14),
@@ -203,7 +216,7 @@ class _SettingsPageState extends State<SettingsPage> {
                     ),
                   ]),
                 ),
-                if (h != null) ...[
+                if (h != null && _s('security')) ...[
                   head('People and chats'),
                   Card(
                     child: Column(children: [
@@ -230,8 +243,8 @@ class _SettingsPageState extends State<SettingsPage> {
                     ]),
                   ),
                 ],
-                head('Convenience'),
-                Card(
+                if (_s('general')) head('Convenience'),
+                if (_s('general')) Card(
                   child: Column(children: [
                     if (Platform.isAndroid) ...[
                       SwitchListTile(
@@ -259,8 +272,8 @@ class _SettingsPageState extends State<SettingsPage> {
                     ),
                   ]),
                 ),
-                head('Network'),
-                Card(
+                if (_s('network')) head('Network'),
+                if (_s('network')) Card(
                   child: Padding(
                     padding: const EdgeInsets.all(16),
                     child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -319,8 +332,8 @@ class _SettingsPageState extends State<SettingsPage> {
                     ]),
                   ),
                 ),
-                head('Account'),
-                Card(
+                if (_s('account')) head('Account'),
+                if (_s('account')) Card(
                   child: Column(children: [
                     if (Account.lockEnabled) ListTile(leading: const Icon(Icons.lock_outline), title: const Text('Lock now'), onTap: () {
                       Navigator.of(context).pop();

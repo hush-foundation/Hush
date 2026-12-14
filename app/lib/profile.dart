@@ -55,6 +55,30 @@ const pEffects = ['None', 'Glow', 'Shimmer', 'Gradient', 'Neon', 'Rainbow', 'Fir
 
 /// Effects that move (drawn still in lists).
 const _movingFx = {2, 4, 5, 8, 11};
+/// Ready-made looks: colours, font, effect, decoration and card in one tap.
+class ProfPreset {
+  const ProfPreset(this.name, this.color, this.c2, this.font, this.fx, this.deco, this.card);
+  final String name;
+  final int color, c2, font, fx, deco, card;
+}
+
+const pPresets = [
+  ProfPreset('Sunrise', 0xFFFFB02E, 0xFFFF7A59, 1, 3, 1, 1),
+  ProfPreset('Neon night', 0xFF8B5CF6, 0xFF4FC3F7, 3, 4, 2, 1),
+  ProfPreset('Inferno', 0xFFFF7A59, 0xFFE5486E, 3, 6, 10, 0),
+  ProfPreset('Glacier', 0xFF4FC3F7, 0xFFF1F1F1, 2, 7, 11, 1),
+  ProfPreset('Sakura', 0xFFE5486E, 0xFFB388FF, 2, 1, 16, 1),
+  ProfPreset('Cyber', 0xFF3FA564, 0xFF0EA5C6, 4, 8, 21, 2),
+  ProfPreset('Royal', 0xFFFFB02E, 0xFFB388FF, 2, 12, 5, 0),
+  ProfPreset('Galaxy', 0xFF8B5CF6, 0xFF0EA5C6, 1, 2, 29, 1),
+  ProfPreset('Retro', 0xFFFF7A59, 0xFF4FC3F7, 5, 10, 32, 2),
+  ProfPreset('Angel', 0xFFF1F1F1, 0xFF4FC3F7, 2, 1, 38, 1),
+  ProfPreset('Forest', 0xFF3FA564, 0xFFA5D6A7, 2, 0, 40, 0),
+  ProfPreset('Party', 0xFFE5486E, 0xFFFFB02E, 5, 5, 44, 1),
+  ProfPreset('Love', 0xFFE5486E, 0xFFFF7A59, 2, 11, 41, 1),
+  ProfPreset('Stormy', 0xFFB388FF, 0xFF4FC3F7, 3, 4, 30, 2),
+];
+
 const pColors = [0xFFFFB02E, 0xFFFF7A59, 0xFFE5486E, 0xFFB388FF, 0xFF8B5CF6, 0xFF4FC3F7, 0xFF0EA5C6, 0xFF3FA564, 0xFFA5D6A7, 0xFFF1F1F1];
 
 String? fontFamily(int i) => (i >= 0 && i < pFonts.length) ? pFonts[i].family : null;
@@ -622,6 +646,30 @@ class _ProfileEditorState extends State<ProfileEditor> {
                 mediaRow(Icons.movie_filter_outlined, 'Video effect (MP4, up to 6 MB)', h.me.ef, 'ef', true, 6 * 1024 * 1024),
                 mediaRow(Icons.wallpaper_outlined, 'Profile wallpaper (animated OK, up to 6 MB)', h.me.wp, 'wp', false, 6 * 1024 * 1024),
                 Text('Location and camera details are removed from pictures before they are sent. Only your contacts receive them.', style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant)),
+                head('Presets'),
+                SizedBox(
+                  height: 44,
+                  child: ListView(scrollDirection: Axis.horizontal, children: [
+                    for (final p in pPresets)
+                      Padding(
+                        padding: const EdgeInsets.only(right: 8),
+                        child: ActionChip(
+                          avatar: CircleAvatar(radius: 8, backgroundColor: Color(p.color)),
+                          label: Text(p.name),
+                          onPressed: () => setState(() {
+                            _color = p.color;
+                            _c2 = p.c2;
+                            _font = p.font;
+                            _fx = p.fx;
+                            _deco = p.deco;
+                            _ptheme = 0;
+                            _card = p.card;
+                            _saved = false;
+                          }),
+                        ),
+                      ),
+                  ]),
+                ),
                 head('Avatar decoration'),
                 SizedBox(
                   height: 96,

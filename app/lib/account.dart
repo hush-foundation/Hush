@@ -15,6 +15,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'core.dart';
+import 'notify.dart';
 import 'profile.dart';
 import 'theme.dart';
 
@@ -281,6 +282,7 @@ class Account {
   }
 
   static void signOut() {
+    Notify.reset();
     stopBackupLoop();
     autoBackup(force: true);
     keepAlive(false);

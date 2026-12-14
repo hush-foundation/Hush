@@ -11,6 +11,21 @@ class Release {
 
 /// Newest first.
 const releases = <Release>[
+  Release('0.6.5', 'Dec 2026', 'Sync, status, GIFs and smoother menus', [
+    'Use one account on two devices with no server: pair with a one-time code over Tor. Contacts, groups, profile, settings and chats stay in step; one device is main, the other takes over with one tap',
+    'What are you up to? Set Online, Away, Busy or Invisible and an activity (Playing, Listening, Working…) with a timer. Friends see it live, straight from you. You show as Away when you leave the app',
+    'Notifications on Windows, Linux and Android, raised on the device with no push service. Hide the text, and choose sound and vibration for each chat',
+    'Mute any chat, group or friend for 15 minutes, 8 hours, a week or until you turn it back on. Hold a chat in the list to mute it',
+    'Group pictures, still or animated. Owners and admins set them; members get them straight from the admin',
+    'Send GIFs: keep your own GIF library, and search Tenor through Tor with your own key',
+    'The same notice repeated in a row now shows once with a count, like “×3”',
+    '16 more animated avatar decorations (45 in all), and 14 one-tap profile presets that set colours, font, effect and decoration together',
+    'Fixed: some decorations, fonts and effects did not save past a low number',
+    'Settings is now a search-and-cards hub with its own pages for notifications, devices, privacy and network',
+    'Pages, sheets, menus and dialogs now glide in with softer, smoother motion',
+    'Android: a one-time prompt to turn off battery optimisation, so messages keep arriving',
+    'Fixed two build errors from 0.6.0',
+  ]),
   Release('0.6.0', 'Dec 2026', 'Groups, people and a lot of looks', [
     'Avatar decorations fixed. Custom uploads are gone (GIFs cannot be see-through); there are now 28 built-in animated ones, from fire and lightning to bunny ears and a laurel wreath',
     'A video effect now plays once over your whole profile card, then fades away. Tap the card to see it again',

@@ -5,7 +5,9 @@ import 'account.dart';
 import 'core.dart';
 import 'home.dart';
 import 'profile.dart';
+import 'presence.dart';
 import 'settings.dart';
+import 'settings_hub.dart';
 import 'themes_page.dart';
 import 'version.dart';
 import 'widgets.dart';
@@ -259,7 +261,7 @@ class FriendsTab extends StatelessWidget {
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             FxText(c.prof.name.isNotEmpty ? c.prof.name : c.name, prof: c.prof, fallbackColor: cs.onSurface, style: Theme.of(context).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700)),
             const SizedBox(height: 2),
-            Text(c.prof.bio.isNotEmpty ? c.prof.bio : (on ? 'Online now' : 'Offline'), maxLines: 1, overflow: TextOverflow.ellipsis, style: Theme.of(context).textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant)),
+            if (on && c.pres != null) PresencePill(c.pres, dense: true) else Text(c.prof.bio.isNotEmpty ? c.prof.bio : (on ? 'Online now' : 'Offline'), maxLines: 1, overflow: TextOverflow.ellipsis, style: Theme.of(context).textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant)),
           ]),
         ),
         IconButton.filledTonal(tooltip: 'Message', onPressed: () => openDm(context, h, c, wide: wide), icon: const Icon(Icons.chat_bubble_outline)),
@@ -349,8 +351,8 @@ class MeTab extends StatelessWidget {
         child: Card(
           child: Column(children: [
             tile(Icons.palette_outlined, 'Themes', 'Classic, frosted glass and liquid glass', () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const ThemesPage()))),
-            tile(Icons.tune, 'Settings', 'Network, security, updates', () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const SettingsPage()))),
-            tile(Account.lockEnabled ? Icons.lock_outline : Icons.lock_open_outlined, Account.lockEnabled ? 'Lock now' : 'Set up app lock', 'Protect the app with a password', () => Account.lockEnabled ? Account.lockNow() : Navigator.of(context).push(MaterialPageRoute(builder: (_) => const SettingsPage()))),
+            tile(Icons.tune, 'Settings', 'Notifications, devices, security, themes', () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => SettingsHub(h: h)))),
+            tile(Account.lockEnabled ? Icons.lock_outline : Icons.lock_open_outlined, Account.lockEnabled ? 'Lock now' : 'Set up app lock', 'Protect the app with a password', () => Account.lockEnabled ? Account.lockNow() : Navigator.of(context).push(MaterialPageRoute(builder: (_) => const SettingsPage(only: 'security')))),
             tile(Icons.cloud_download_outlined, 'Back up my data', 'Keep a copy so a reinstall loses nothing', () async {
               final e = await Account.saveBackup();
               if (!context.mounted) return;
@@ -396,8 +398,8 @@ class SideRail extends StatelessWidget {
           child: Padding(
             padding: const EdgeInsets.only(bottom: 14),
             child: Column(mainAxisSize: MainAxisSize.min, children: [
-              IconButton(tooltip: Account.lockEnabled ? 'Lock' : 'Set up app lock', icon: Icon(Account.lockEnabled ? Icons.lock_outline : Icons.lock_open_outlined), onPressed: () => Account.lockEnabled ? Account.lockNow() : Navigator.of(context).push(MaterialPageRoute(builder: (_) => const SettingsPage()))),
-              IconButton(tooltip: 'Settings', icon: const Icon(Icons.tune), onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const SettingsPage()))),
+              IconButton(tooltip: Account.lockEnabled ? 'Lock' : 'Set up app lock', icon: Icon(Account.lockEnabled ? Icons.lock_outline : Icons.lock_open_outlined), onPressed: () => Account.lockEnabled ? Account.lockNow() : Navigator.of(context).push(MaterialPageRoute(builder: (_) => const SettingsPage(only: 'security')))),
+              IconButton(tooltip: 'Settings', icon: const Icon(Icons.tune), onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => SettingsHub(h: h)))),
             ]),
           ),
         ),
