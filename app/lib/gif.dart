@@ -149,7 +149,7 @@ class _GifTrayState extends State<_GifTray> with SingleTickerProviderStateMixin 
   }
 
   Future<void> _add() async {
-    final r = await Account.away(() => FilePicker.pickFiles(type: FileType.custom, allowedExtensions: GifStore.exts)
+    final r = await Account.away(() => FilePicker.pickFiles(type: FileType.custom, allowedExtensions: GifStore.exts));
     var skipped = 0;
     for (final f in r) {
       final path = f.path;
