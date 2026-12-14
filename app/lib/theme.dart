@@ -112,7 +112,7 @@ class HushTheme {
         TargetPlatform.windows: HushTransitions(),
         TargetPlatform.macOS: CupertinoPageTransitionsBuilder(),
       }),
-      popupMenuTheme: PopupMenuThemeData(shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)), elevation: 6, popUpAnimationStyle: AnimationStyle(duration: const Duration(milliseconds: 260), reverseDuration: const Duration(milliseconds: 160), curve: Curves.easeOutCubic)),
+      popupMenuTheme: PopupMenuThemeData(shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)), elevation: 6),
       dialogTheme: DialogThemeData(shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(28))),
     );
   }
