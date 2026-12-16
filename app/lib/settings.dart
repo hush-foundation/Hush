@@ -383,6 +383,16 @@ class _SettingsPageState extends State<SettingsPage> {
                         ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e ?? 'Backup saved. Your vault password is still needed to open it.')));
                       },
                     ),
+                    SwitchListTile(
+                      secondary: const Icon(Icons.login),
+                      title: const Text('Stay signed in on this device'),
+                      subtitle: const Text('Opens straight into your chats. Your sign-in is kept in this device\'s secure storage. Turn off to type your password every time'),
+                      value: Account.stay,
+                      onChanged: (v) async {
+                        await Account.setStay(v);
+                        setState(() {});
+                      },
+                    ),
                     ListTile(leading: const Icon(Icons.logout), title: const Text('Sign out'), subtitle: const Text('Disconnects. You will need your password again'), onTap: () => signOut(context)),
                     SwitchListTile(
                       secondary: const Icon(Icons.system_update_alt),

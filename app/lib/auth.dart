@@ -27,11 +27,40 @@ class _AuthPageState extends State<AuthPage> {
   String? _err;
   bool _signup = !Account.exists;
   String? _info;
+  bool _boot = false; // signing in from the saved login: show a splash, not the form
 
   @override
   void initState() {
     super.initState();
-    if (!_signup && Account.hasBio) WidgetsBinding.instance.addPostFrameCallback((_) => _bio());
+    if (!_signup && Account.stay) {
+      _boot = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) => _auto());
+    } else if (!_signup && Account.hasBio) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _bio());
+    }
+  }
+
+  /// Open the vault with the saved login. Anything that goes wrong just shows the normal sign-in form.
+  Future<void> _auto() async {
+    final pass = await Account.savedLogin();
+    if (!mounted) return;
+    if (pass == null) {
+      setState(() => _boot = false);
+      if (Account.hasBio) _bio();
+      return;
+    }
+    final e = await Account.start(Account.home, pass);
+    if (!mounted) return;
+    if (e == null) {
+      // the app lock still guards a cold start
+      _enter(false);
+      if (Account.lockEnabled) WidgetsBinding.instance.addPostFrameCallback((_) => Account.locked.value = true);
+    } else {
+      setState(() {
+        _boot = false;
+        _err = e;
+      });
+    }
   }
 
   @override
@@ -147,6 +176,11 @@ class _AuthPageState extends State<AuthPage> {
 
   @override
   Widget build(BuildContext context) {
+    if (_boot) {
+      return Scaffold(
+        body: Center(child: Column(mainAxisSize: MainAxisSize.min, children: [GlowLogo(size: 96), const SizedBox(height: 28), const SizedBox(width: 26, height: 26, child: CircularProgressIndicator(strokeWidth: 2.5))])),
+      );
+    }
     final cs = Theme.of(context).colorScheme;
     final tt = Theme.of(context).textTheme;
     final pinMode = !_signup && Account.hasPin && !_usePw;
@@ -212,7 +246,17 @@ class _AuthPageState extends State<AuthPage> {
                   ],
                   const SizedBox(height: 12),
                   if (_signup || Account.needsKeyfile) _keyRow(cs),
-                  const SizedBox(height: 20),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Stay signed in on this device'),
+                    subtitle: const Text('Opens straight into your chats. Sign out to remove it'),
+                    value: Account.stay,
+                    onChanged: (v) async {
+                      await Account.setStay(v);
+                      if (mounted) setState(() {});
+                    },
+                  ),
+                  const SizedBox(height: 12),
                   FilledButton(
                     onPressed: _busy ? null : () => _run(() => _withPassword(create: _signup), first: _signup),
                     child: Text(_signup ? 'Create account' : 'Sign in'),

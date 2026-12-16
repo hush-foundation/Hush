@@ -21,6 +21,8 @@ const releases = <Release>[
     'The screenshot blocker is more reliable on Android and Windows, and on Linux the chat now hides when you switch away and says it cannot be blocked',
     'Friends show with their real names instead of a short code once you are friends',
     'The app lock no longer asks every time you leave. It is off by default; turn it on in Settings',
+    'You stay signed in: Hush opens straight into your chats. The sign-in is kept in your device\'s secure storage and removed when you sign out. You can turn this off in Settings',
+    'Chat bubbles fit their text instead of all being full width, and the message box is smaller, with attach, GIF and formatting in one + menu',
   ]),
   Release('0.6.5', 'Dec 2026', 'Sync, status, GIFs and smoother menus', [
     'Use one account on two devices with no server: pair with a one-time code over Tor. Contacts, groups, profile, settings and chats stay in step; one device is main, the other takes over with one tap',

@@ -164,7 +164,44 @@ class Account {
     startBackupLoop();
     locked.value = false;
     if (bg) keepAlive(true);
+    await rememberLogin();
     return null;
+  }
+
+  // ---- stay signed in: the vault passphrase is kept in the system's secure storage (Android Keystore, Windows
+  // credential store, Linux keyring) so the app opens straight into your chats. Signing out removes it.
+  static bool get stay => prefs.getBool('stay') ?? true;
+
+  static Future<void> setStay(bool v) async {
+    await prefs.setBool('stay', v);
+    if (v) {
+      await rememberLogin();
+    } else {
+      await forgetLogin();
+    }
+  }
+
+  /// Save the current sign-in. Never for the decoy vault. Failures (no keyring on this system) are ignored: you simply sign in each time.
+  static Future<void> rememberLogin() async {
+    if (!stay || isDecoy || master == null) return;
+    try {
+      await _ss.write(key: 'hush.stay', value: master);
+    } catch (_) {}
+  }
+
+  static Future<String?> savedLogin() async {
+    if (!stay) return null;
+    try {
+      return await _ss.read(key: 'hush.stay');
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static Future<void> forgetLogin() async {
+    try {
+      await _ss.delete(key: 'hush.stay');
+    } catch (_) {}
   }
 
   // ---- backup: everything in the file is already encrypted with your vault key
@@ -286,6 +323,7 @@ class Account {
   }
 
   static void signOut() {
+    forgetLogin();
     Notify.reset();
     stopBackupLoop();
     autoBackup(force: true);

@@ -829,7 +829,7 @@ class _ChatViewState extends State<ChatView> {
     final wall = Walls.scope(me ? 'bm' : 'bi');
     final radius = BorderRadius.only(topLeft: r, topRight: r, bottomLeft: me ? r : (grouped ? r : s), bottomRight: me ? (grouped ? r : s) : r);
     final base = TextStyle(color: fg, height: 1.3);
-    final Widget content = Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+    final Widget rawContent = Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
       if (!me && !grouped) Padding(padding: media ? const EdgeInsets.fromLTRB(8, 2, 8, 4) : EdgeInsets.zero, child: FxText(m.who, prof: prof, fallbackColor: nick, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13))),
       if (m.del)
         Row(mainAxisSize: MainAxisSize.min, children: [Icon(Icons.block, size: 15, color: fg.withOpacity(.55)), const SizedBox(width: 6), Text('This message was deleted', style: base.copyWith(fontStyle: FontStyle.italic, color: fg.withOpacity(.6)))])
@@ -851,6 +851,9 @@ class _ChatViewState extends State<ChatView> {
           ),
         ),
     ]);
+    // The time row is right-aligned, which would stretch every bubble to full width. Sizing the text bubble to its
+    // longest line keeps short messages short. Pictures and link cards are wide by nature and stay as they are.
+    final Widget content = (!media && pm.embed == null && !m.del) ? IntrinsicWidth(child: rawContent) : rawContent;
     final pad = media ? const EdgeInsets.fromLTRB(6, 6, 6, 6) : const EdgeInsets.fromLTRB(14, 8, 14, 8);
     final bubble = ClipRRect(
       borderRadius: radius,
@@ -949,16 +952,33 @@ class _ChatViewState extends State<ChatView> {
   }
 
   Widget _composer(BuildContext context, Chat chat, ColorScheme cs) {
+    final tools = <(IconData, String, VoidCallback)>[
+      if (Skin.btnAttach) (Icons.attach_file, 'Picture, video, sound or file', _attach),
+      if (Skin.btnGif) (Icons.gif_box_outlined, 'GIF', () => showGifTray(context, h)),
+      if (Skin.btnWriter)
+        (Icons.text_format, _fmt ? 'Hide formatting bar' : 'Formatting', () => setState(() {
+              _fmt = !_fmt;
+              if (!_fmt) _preview = false;
+            })),
+    ];
     return Padding(
-      padding: const EdgeInsets.fromLTRB(10, 4, 10, 10),
+      padding: const EdgeInsets.fromLTRB(8, 4, 8, 8),
       child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
-        if (Skin.btnAttach) ...[IconButton.filledTonal(tooltip: 'Send a picture, video, sound or file', onPressed: _attach, icon: const Icon(Icons.attach_file)), const SizedBox(width: 4)],
-        if (Skin.btnGif) ...[IconButton.filledTonal(tooltip: 'GIFs', onPressed: () => showGifTray(context, h), icon: const Icon(Icons.gif_box_outlined)), const SizedBox(width: 4)],
-        if (Skin.btnWriter) ...[IconButton(tooltip: 'Formatting', isSelected: _fmt, onPressed: () => setState(() {
-          _fmt = !_fmt;
-          if (!_fmt) _preview = false;
-        }), icon: const Icon(Icons.text_format), selectedIcon: Icon(Icons.text_format, color: cs.primary)), const SizedBox(width: 4)],
-        const SizedBox(width: 4),
+        Expanded(
+          child: Container(
+            decoration: BoxDecoration(color: cs.surfaceContainerHigh.withOpacity(.94), borderRadius: BorderRadius.circular(26), border: Border.all(color: cs.outlineVariant.withOpacity(.3))),
+            child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+              if (tools.length == 1)
+                IconButton(tooltip: tools.first.$2, onPressed: tools.first.$3, icon: Icon(tools.first.$1))
+              else if (tools.length > 1)
+                PopupMenuButton<int>(
+                  tooltip: 'Add',
+                  icon: Icon(Icons.add_circle_outline, color: cs.primary),
+                  onSelected: (i) => tools[i].$3(),
+                  itemBuilder: (_) => [for (var i = 0; i < tools.length; i++) PopupMenuItem(value: i, child: Row(children: [Icon(tools[i].$1, size: 20), const SizedBox(width: 12), Text(tools[i].$2)]))],
+                )
+              else
+                const SizedBox(width: 12),
         Expanded(
           child: Focus(
             onKeyEvent: (_, e) {
@@ -998,11 +1018,25 @@ class _ChatViewState extends State<ChatView> {
               maxLines: 5,
               textInputAction: TextInputAction.newline,
               textCapitalization: TextCapitalization.sentences,
-              decoration: InputDecoration(hintText: 'Message ${chat.name}  ·  / actions · @ mention', border: OutlineInputBorder(borderRadius: BorderRadius.circular(24), borderSide: BorderSide.none)),
+              style: const TextStyle(fontSize: 15),
+              decoration: InputDecoration(
+                isDense: true,
+                filled: false,
+                hintText: 'Message ${chat.name}',
+                hintMaxLines: 1,
+                hintStyle: TextStyle(color: cs.onSurfaceVariant.withOpacity(.7), overflow: TextOverflow.ellipsis),
+                border: InputBorder.none,
+                enabledBorder: InputBorder.none,
+                focusedBorder: InputBorder.none,
+                contentPadding: const EdgeInsets.symmetric(horizontal: 4, vertical: 12),
+              ),
             ),
           ),
         ),
-        const SizedBox(width: 8),
+            ]),
+          ),
+        ),
+        const SizedBox(width: 6),
         ValueListenableBuilder<TextEditingValue>(
           valueListenable: _ctl,
           builder: (_, v, __) {
