@@ -191,7 +191,7 @@ class Skin {
     }
     if (tx != null) cs = cs.copyWith(onSurface: tx);
 
-    final r = radius, cr = cardRadius >= 0 ? cardRadius : (r >= 0 ? r + 6 : -1), sr = sheetRadius >= 0 ? sheetRadius : (r >= 0 ? r + 12 : -1);
+    final double r = radius, cr = cardRadius >= 0 ? cardRadius : (r >= 0 ? r + 6 : -1.0), sr = sheetRadius >= 0 ? sheetRadius : (r >= 0 ? r + 12 : -1.0);
     final bw = border;
     final line = BorderSide(color: cs.outlineVariant.withOpacity(.9), width: bw);
     final transparentScaffold = t.scaffoldBackgroundColor.opacity < 1;
@@ -207,7 +207,7 @@ class Skin {
     );
 
     if (cr >= 0 || bw > 0) {
-      final shape = RoundedRectangleBorder(borderRadius: BorderRadius.circular(cr >= 0 ? cr : 22), side: bw > 0 ? line : BorderSide.none);
+      final shape = RoundedRectangleBorder(borderRadius: BorderRadius.circular(cr >= 0 ? cr : 22.0), side: bw > 0 ? line : BorderSide.none);
       out = out.copyWith(cardTheme: CardThemeData(color: ca, elevation: 0, shape: shape));
     }
     if (r >= 0) {
