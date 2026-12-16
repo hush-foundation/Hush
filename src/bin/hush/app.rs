@@ -6,6 +6,7 @@ use hush::net::{self, Ev, Link, Net};
 use hush::media;
 use hush::proto::*;
 use hush::util::*;
+use serde_json::json;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::Write;
 use std::path::PathBuf;
