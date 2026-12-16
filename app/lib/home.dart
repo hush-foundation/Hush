@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -7,6 +9,10 @@ import 'account.dart';
 import 'auth.dart';
 import 'core.dart';
 import 'commands.dart';
+import 'embed.dart';
+import 'markdown.dart';
+import 'msg_ui.dart';
+import 'reply.dart';
 import 'group_ui.dart';
 import 'guard.dart';
 import 'look.dart';
@@ -20,7 +26,9 @@ import 'presence.dart';
 import 'profile.dart';
 import 'settings.dart';
 import 'shell.dart';
+import 'skin.dart';
 import 'themes_page.dart';
+import 'community_ui.dart';
 import 'updater.dart';
 import 'wallpaper.dart';
 import 'theme.dart';
@@ -35,7 +43,7 @@ class HomePage extends StatefulWidget {
 
 class _HomePageState extends State<HomePage> {
   late final Hush h = Account.session!;
-  int _tab = 0;
+  late int _tab = Skin.startIndex();
 
   bool _restartShown = false;
 
@@ -76,9 +84,11 @@ class _HomePageState extends State<HomePage> {
   }
 
   Widget _page(bool wide) {
-    final w = switch (_tab) {
-      1 => FriendsTab(h: h, wide: wide),
-      2 => MeTab(h: h),
+    final tabs = Skin.tabs();
+    if (_tab >= tabs.length) _tab = 0;
+    final w = switch (tabs[_tab].id) {
+      'friends' => FriendsTab(h: h, wide: wide),
+      'you' => MeTab(h: h),
       _ => ChatList(h: h, wide: wide),
     };
     return AnimatedSwitcher(
@@ -96,26 +106,60 @@ class _HomePageState extends State<HomePage> {
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     return ListenableBuilder(
-      listenable: h,
+      listenable: Listenable.merge([h, Account.look]),
       builder: (context, _) => LayoutBuilder(builder: (context, c) {
+        final nav = Skin.navStyle; // 0 by screen size, 1 bottom bar, 2 side rail
         final wide = c.maxWidth >= 840;
-        final huge = c.maxWidth >= 1200;
-        if (!wide) {
+        final huge = c.maxWidth >= 1200 && Skin.sidePanel;
+        final tabs = Skin.tabs();
+        final unreadAll = h.chats.fold<int>(0, (a, x) => a + x.unread);
+        Widget badge(TabDef t, bool sel) {
+          final n = t.id == 'chats' ? unreadAll : (t.id == 'friends' ? h.requests.length : 0);
+          return Badge(isLabelVisible: n > 0, label: Text('$n'), child: Icon(sel ? t.selected : t.icon));
+        }
+        if (!wide && nav == 2) {
+          // side rail on a narrow screen: the page takes the rest
+          return Scaffold(
+            body: Stack(children: [
+              const HushBackdrop(),
+              SafeArea(child: Row(children: [SideRail(h: h, index: _tab.clamp(0, tabs.length - 1), onSelect: (i) => setState(() => _tab = i)), Expanded(child: _page(false))])),
+            ]),
+          );
+        }
+        if (!wide || nav == 1) {
+          if (wide) {
+            // bottom bar on a wide screen: list and chat side by side above it
+            return Scaffold(
+              body: Stack(children: [
+                const HushBackdrop(),
+                SafeArea(
+                  bottom: false,
+                  child: Row(children: [
+                    SizedBox(width: Skin.sideWidth, child: _page(true)),
+                    VerticalDivider(width: 1, color: cs.outlineVariant.withOpacity(.5)),
+                    Expanded(child: ChatView(h: h, wide: true)),
+                    if (huge) ...[VerticalDivider(width: 1, color: cs.outlineVariant.withOpacity(.5)), SizedBox(width: 320, child: ProfilePanel(h: h))],
+                  ]),
+                ),
+              ]),
+              bottomNavigationBar: NavigationBar(
+                selectedIndex: _tab.clamp(0, tabs.length - 1),
+                onDestinationSelected: (i) => setState(() => _tab = i),
+                destinations: [for (final t in tabs) NavigationDestination(icon: badge(t, false), selectedIcon: badge(t, true), label: t.label)],
+              ),
+            );
+          }
           final unread = h.chats.fold<int>(0, (a, x) => a + x.unread);
           return Scaffold(
             body: Stack(children: [const HushBackdrop(), SafeArea(bottom: false, child: _page(false))]),
             bottomNavigationBar: DecoratedBox(
               decoration: BoxDecoration(border: Border(top: BorderSide(color: cs.primary.withOpacity(.14))), boxShadow: glow(cs.primary, blur: 22, a: .06)),
               child: GlassBox(radius: 0, child: NavigationBar(
-                backgroundColor: cs.surfaceContainer.withOpacity(.96),
+                backgroundColor: Skin.color('cBar')?.withOpacity(Skin.barAlpha) ?? cs.surfaceContainer.withOpacity(.96),
                 indicatorColor: cs.primaryContainer,
-                selectedIndex: _tab,
+                selectedIndex: _tab.clamp(0, tabs.length - 1),
                 onDestinationSelected: (i) => setState(() => _tab = i),
-                destinations: [
-                  NavigationDestination(icon: Badge(isLabelVisible: unread > 0, label: Text('$unread'), child: const Icon(Icons.chat_bubble_outline)), selectedIcon: const Icon(Icons.chat_bubble), label: 'Chats'),
-                  NavigationDestination(icon: Badge(isLabelVisible: h.requests.isNotEmpty, label: Text('${h.requests.length}'), child: const Icon(Icons.people_outline)), selectedIcon: const Icon(Icons.people), label: 'Friends'),
-                  const NavigationDestination(icon: Icon(Icons.account_circle_outlined), selectedIcon: Icon(Icons.account_circle), label: 'You'),
-                ],
+                destinations: [for (final t in tabs) NavigationDestination(icon: badge(t, false), selectedIcon: badge(t, true), label: t.label)],
               )),
             ),
           );
@@ -125,9 +169,9 @@ class _HomePageState extends State<HomePage> {
             const HushBackdrop(),
             SafeArea(
               child: Row(children: [
-                SideRail(h: h, index: _tab, onSelect: (i) => setState(() => _tab = i)),
+                SideRail(h: h, index: _tab.clamp(0, tabs.length - 1), onSelect: (i) => setState(() => _tab = i)),
                 VerticalDivider(width: 1, color: cs.outlineVariant.withOpacity(.5)),
-                SizedBox(width: 350, child: _page(true)),
+                SizedBox(width: Skin.sideWidth, child: _page(true)),
                 VerticalDivider(width: 1, color: cs.outlineVariant.withOpacity(.5)),
                 Expanded(child: ChatView(h: h, wide: true)),
                 if (huge) ...[
@@ -183,12 +227,12 @@ class _ChatListState extends State<ChatList> {
             child: ProfAvatar(name: h.me.name.isEmpty ? 'Me' : h.me.name, prof: h.me, size: 40),
           ),
           const SizedBox(width: 12),
-          Text('Hush', style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w700, letterSpacing: 1)),
+          Flexible(child: Text(Skin.appName, maxLines: 1, overflow: TextOverflow.ellipsis, style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w700, letterSpacing: 1))),
           const SizedBox(width: 8),
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
             decoration: BoxDecoration(color: cs.primary.withOpacity(.14), borderRadius: BorderRadius.circular(20), border: Border.all(color: cs.primary.withOpacity(.4)), boxShadow: glow(cs.primary, blur: 10, a: .2)),
-            child: Text('BETA 0.6.5', style: Theme.of(context).textTheme.labelSmall?.copyWith(color: cs.primary, fontWeight: FontWeight.w700, letterSpacing: .8, fontSize: 9)),
+            child: Text('BETA 0.7.0', style: Theme.of(context).textTheme.labelSmall?.copyWith(color: cs.primary, fontWeight: FontWeight.w700, letterSpacing: .8, fontSize: 9)),
           ),
           const Spacer(),
           IconButton(
@@ -201,8 +245,9 @@ class _ChatListState extends State<ChatList> {
       ),
       Expanded(
         child: ListView(padding: const EdgeInsets.only(bottom: 24), children: [
-          if (q.isEmpty) Reveal(child: StatusCard(h: h, wide: wide)),
-          if (q.isEmpty) OnlineStrip(h: h, wide: wide),
+          if (q.isEmpty && Skin.showStatus) Reveal(child: StatusCard(h: h, wide: wide)),
+          if (q.isEmpty && Skin.showStrip) OnlineStrip(h: h, wide: wide),
+          if (q.isEmpty) CommunitySection(h: h),
           if (h.requests.isNotEmpty && q.isEmpty) ...[
             Padding(padding: const EdgeInsets.fromLTRB(20, 12, 20, 4), child: Text('FRIEND REQUESTS', style: Theme.of(context).textTheme.labelSmall?.copyWith(color: cs.primary, letterSpacing: 1.2, fontWeight: FontWeight.w700))),
             for (final r in h.requests)
@@ -214,7 +259,7 @@ class _ChatListState extends State<ChatList> {
                 onTap: () => showRequest(context, h, r),
               ),
           ],
-          if (!none)
+          if (!none && Skin.showSearch)
             Padding(
               padding: const EdgeInsets.fromLTRB(14, 8, 14, 4),
               child: TextField(
@@ -304,6 +349,15 @@ class _ChatViewState extends State<ChatView> {
   bool _hidePal = false;
   String _lastText = '';
 
+  // reply, link card, mentions and the writer
+  Line? _replyTo;
+  Embed? _emb;
+  String? _embUrl;
+  bool _embBusy = false, _fmt = false, _preview = false;
+  final _embDismissed = <String>{};
+  final _ments = <String, String>{};
+  Timer? _embT;
+
   Hush get h => widget.h;
 
   @override
@@ -314,7 +368,53 @@ class _ChatViewState extends State<ChatView> {
       _lastText = _ctl.text;
       _sel = 0;
       _hidePal = false;
+      _embT?.cancel();
+      _embT = Timer(const Duration(milliseconds: 650), _checkEmbed);
     });
+  }
+
+  /// Look for a link in what you are typing and build its card through Tor.
+  Future<void> _checkEmbed() async {
+    if (!mounted) return;
+    final u = Account.linkPreviews && h.socks > 0 ? Embeds.firstUrl(_ctl.text) : null;
+    if (u == null) {
+      if (_emb != null || _embUrl != null || _embBusy) {
+        setState(() {
+          _emb = null;
+          _embUrl = null;
+          _embBusy = false;
+        });
+      }
+      return;
+    }
+    if (u == _embUrl || _embDismissed.contains(u)) return;
+    setState(() {
+      _embUrl = u;
+      _emb = null;
+      _embBusy = true;
+    });
+    final e = await Embeds.build(h, u);
+    if (!mounted || _embUrl != u) return;
+    setState(() {
+      _emb = e;
+      _embBusy = false;
+    });
+  }
+
+  String _snippet(Line m) {
+    if (m.file != null) return '📎 ${m.file!.name}';
+    final p = parseMsg(m.text);
+    final b = p.body.replaceAllMapped(mentionPattern, (x) => '@${x[1]}').replaceAll(RegExp(r'\s+'), ' ').trim();
+    return b.isEmpty && p.embed != null ? p.embed!.title : b;
+  }
+
+  void _pickMention(({int start, String query}) mq, MentionCand c) {
+    final tok = mentionToken(c.name);
+    final t = _ctl.text;
+    final end = (mq.start + 1 + mq.query.length).clamp(0, t.length);
+    _ments[tok] = c.id;
+    _ctl.value = TextEditingValue(text: t.replaceRange(mq.start, end, '$tok '), selection: TextSelection.collapsed(offset: mq.start + tok.length + 1));
+    _focus.requestFocus();
   }
 
   /// Commands to offer right now, or null when the popup is closed.
@@ -412,8 +512,18 @@ class _ChatViewState extends State<ChatView> {
   void _send() {
     final t = _ctl.text.trim();
     if (t.isEmpty) return;
-    h.submit(t.startsWith('/') ? '/$t' : t); // a leading / is plain text, never a command
+    final r = _replyTo;
+    // the text always starts with the invisible message header, so a leading "/" is plain text, never a command
+    h.submit(encodeMsg(t, replyWho: r == null ? null : _whoLabel(r), replyText: r == null ? null : _snippet(r), embed: _embBusy ? null : _emb, mentions: _ments));
     _ctl.clear();
+    setState(() {
+      _replyTo = null;
+      _emb = null;
+      _embUrl = null;
+      _embBusy = false;
+      _preview = false;
+      _ments.clear();
+    });
     _focus.requestFocus();
   }
 
@@ -427,6 +537,7 @@ class _ChatViewState extends State<ChatView> {
   @override
   void dispose() {
     ScreenGuard.release(this);
+    _embT?.cancel();
     _ctl.dispose();
     _focus.dispose();
     super.dispose();
@@ -446,10 +557,11 @@ class _ChatViewState extends State<ChatView> {
         final mine = g?.members.where((m) => m.pk == h.myId).toList();
         final mutedUntil = (mine != null && mine.isNotEmpty && mine.first.timedOut) ? mine.first.muted : 0;
         final wall = Walls.chat(_wallKey(chat));
-        return Stack(children: [
+        return ShotShield(on: shots, child: Stack(children: [
           if (wall.active) Positioned.fill(child: WallpaperLayer(wall)),
           Column(children: [
           _bar(context, chat, cs),
+          if (!chat.isHome) PinBar(h: h, chat: chat),
           Expanded(child: _messages(context, chat)),
           if (!chat.isHome)
             ValueListenableBuilder<TextEditingValue>(
@@ -468,9 +580,10 @@ class _ChatViewState extends State<ChatView> {
             ),
           if (!chat.isHome && h.standby) _standbyBar(context, cs),
           if (!chat.isHome && !h.standby && mutedUntil > 0) _timedOut(context, mutedUntil, cs),
+          if (!chat.isHome && !h.standby && mutedUntil == 0) _above(context, chat, cs),
           if (!chat.isHome && !h.standby && mutedUntil == 0) _composer(context, chat, cs),
         ]),
-        ]);
+        ]));
       },
     );
   }
@@ -706,33 +819,132 @@ class _ChatViewState extends State<ChatView> {
     final br = bubbleRadius();
     final r = Radius.circular(br), s = Radius.circular(br < 5 ? br : 5);
     final mineCol = Account.myBubble == 0 ? null : Color(Account.myBubble);
-    final bg = me ? (mineCol ?? cs.primaryContainer) : cs.surfaceContainerHigh;
-    final fg = me ? (mineCol == null ? cs.onPrimaryContainer : (ThemeData.estimateBrightnessForColor(mineCol) == Brightness.dark ? Colors.white : Colors.black87)) : cs.onSurface;
-    final media = m.file != null && m.file!.viewable;
-    final bubble = Container(
-      constraints: const BoxConstraints(maxWidth: 520),
-      padding: media ? const EdgeInsets.fromLTRB(6, 6, 6, 6) : const EdgeInsets.fromLTRB(14, 8, 14, 8),
-      decoration: BoxDecoration(
-        color: bg,
-        borderRadius: BorderRadius.only(topLeft: r, topRight: r, bottomLeft: me ? r : (grouped ? r : s), bottomRight: me ? (grouped ? r : s) : r),
-        boxShadow: me ? glow(mineCol ?? cs.primary, blur: 14, a: .10) : null,
-      ),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        if (!me && !grouped) Padding(padding: media ? const EdgeInsets.fromLTRB(8, 2, 8, 4) : EdgeInsets.zero, child: FxText(m.who, prof: prof, fallbackColor: nick, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13))),
-        if (media) ChatMedia(m.file!, ink: fg) else SelectableText(m.text, style: TextStyle(color: fg, height: 1.3)),
-        if (Account.showTimes) Align(alignment: Alignment.centerRight, child: Padding(padding: media ? const EdgeInsets.fromLTRB(8, 4, 8, 2) : EdgeInsets.zero, child: Text(_time(m.ts), style: TextStyle(fontSize: 10, color: (me ? fg : cs.onSurfaceVariant).withOpacity(0.7))))),
+    final inCol = Skin.bubbleIn;
+    final bg = me ? (mineCol ?? cs.primaryContainer) : (inCol ?? cs.surfaceContainerHigh);
+    final autoFg = me ? (mineCol == null ? cs.onPrimaryContainer : (ThemeData.estimateBrightnessForColor(mineCol) == Brightness.dark ? Colors.white : Colors.black87)) : (inCol == null ? cs.onSurface : (ThemeData.estimateBrightnessForColor(inCol) == Brightness.dark ? Colors.white : Colors.black87));
+    final fg = (me ? Skin.bubbleOutText : Skin.bubbleInText) ?? autoFg;
+    final pm = m.del ? const MsgText('') : parseMsg(m.text);
+    final media = !m.del && m.file != null && m.file!.viewable;
+    final mentioned = !me && !m.del && mentionsMe(m.text, h.myId);
+    final wall = Walls.scope(me ? 'bm' : 'bi');
+    final radius = BorderRadius.only(topLeft: r, topRight: r, bottomLeft: me ? r : (grouped ? r : s), bottomRight: me ? (grouped ? r : s) : r);
+    final base = TextStyle(color: fg, height: 1.3);
+    final Widget content = Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+      if (!me && !grouped) Padding(padding: media ? const EdgeInsets.fromLTRB(8, 2, 8, 4) : EdgeInsets.zero, child: FxText(m.who, prof: prof, fallbackColor: nick, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13))),
+      if (m.del)
+        Row(mainAxisSize: MainAxisSize.min, children: [Icon(Icons.block, size: 15, color: fg.withOpacity(.55)), const SizedBox(width: 6), Text('This message was deleted', style: base.copyWith(fontStyle: FontStyle.italic, color: fg.withOpacity(.6)))])
+      else ...[
+        if (pm.fwd != null) Padding(padding: const EdgeInsets.only(bottom: 4), child: Row(mainAxisSize: MainAxisSize.min, children: [Icon(Icons.forward, size: 14, color: fg.withOpacity(.6)), const SizedBox(width: 4), Flexible(child: Text('Forwarded from ${pm.fwd}', maxLines: 1, overflow: TextOverflow.ellipsis, style: base.copyWith(fontSize: 12, fontStyle: FontStyle.italic, color: fg.withOpacity(.65))))])),
+        if (pm.isReply) Padding(padding: const EdgeInsets.only(bottom: 6), child: QuoteBlock(who: pm.quoteWho ?? '', text: pm.quote ?? '', ink: fg)),
+        if (media) ChatMedia(m.file!, ink: fg) else if (pm.body.isNotEmpty) MdText(pm.body, style: base, myId: h.myId, link: me ? fg : cs.primary),
+        if (pm.embed != null) Padding(padding: const EdgeInsets.only(top: 6), child: EmbedCard(h: h, embed: pm.embed!, ink: fg)),
+      ],
+      if (Account.showTimes || m.pin)
+        Align(
+          alignment: Alignment.centerRight,
+          child: Padding(
+            padding: media ? const EdgeInsets.fromLTRB(8, 4, 8, 2) : const EdgeInsets.only(top: 2),
+            child: Row(mainAxisSize: MainAxisSize.min, children: [
+              if (m.pin) Padding(padding: const EdgeInsets.only(right: 4), child: Icon(Icons.push_pin, size: 11, color: fg.withOpacity(.6))),
+              if (Account.showTimes) Text(_time(m.ts), style: TextStyle(fontSize: 10, color: (me ? fg : cs.onSurfaceVariant).withOpacity(0.7))),
+            ]),
+          ),
+        ),
+    ]);
+    final pad = media ? const EdgeInsets.fromLTRB(6, 6, 6, 6) : const EdgeInsets.fromLTRB(14, 8, 14, 8);
+    final bubble = ClipRRect(
+      borderRadius: radius,
+      child: Stack(children: [
+        if (wall.active && !m.del) Positioned.fill(child: Opacity(opacity: Skin.bubbleWallAlpha, child: WallpaperLayer(wall, cacheWidth: 700))),
+        Container(
+          constraints: const BoxConstraints(maxWidth: 520),
+          padding: pad,
+          decoration: BoxDecoration(
+            color: wall.active && !m.del ? bg.withOpacity(.35) : bg,
+            borderRadius: radius,
+            border: mentioned ? Border.all(color: cs.primary, width: 1.6) : (Skin.bubbleBorder ? Border.all(color: fg.withOpacity(.25)) : null),
+            boxShadow: mentioned ? glow(cs.primary, blur: 16, a: .35) : (me ? glow(mineCol ?? cs.primary, blur: 14, a: .10) : null),
+          ),
+          child: content,
+        ),
       ]),
     );
-    final showAv = !me && chat.kind != 'dm';
+    final showAv = !me && (chat.kind != 'dm' || Skin.avatarsInDm);
+    final gap = grouped ? 2.0 : 6.0 + 4 * Skin.msgGap;
+    final hasActions = !m.sys;
     return Align(
       alignment: me ? Alignment.centerRight : Alignment.centerLeft,
       child: Padding(
-        padding: EdgeInsets.only(top: grouped ? 2 : 10, left: me ? 48 : 0, right: me ? 0 : 48),
+        padding: EdgeInsets.only(top: gap, left: me ? 48 : 0, right: me ? 0 : 48),
         child: Row(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.end, children: [
           if (showAv) Padding(padding: const EdgeInsets.only(right: 8), child: grouped ? const SizedBox(width: 28) : ProfAvatar(name: m.who, prof: prof, size: 28)),
-          Flexible(child: bubble),
+          Flexible(
+            child: GestureDetector(
+              behavior: HitTestBehavior.deferToChild,
+              onLongPress: hasActions ? () => _actions(context, chat, m) : null,
+              onSecondaryTap: hasActions ? () => _actions(context, chat, m) : null,
+              onHorizontalDragEnd: hasActions && !m.del ? (d) {
+                if ((d.primaryVelocity ?? 0).abs() > 500) _startReply(m);
+              } : null,
+              child: bubble,
+            ),
+          ),
         ]),
       ),
+    );
+  }
+
+  void _actions(BuildContext context, Chat chat, Line m) {
+    HapticFeedback.selectionClick();
+    showMessageActions(context, h, chat, m, onReply: () => _startReply(m));
+  }
+
+  void _startReply(Line m) {
+    if (m.del || m.sys) return;
+    setState(() => _replyTo = m);
+    _focus.requestFocus();
+  }
+
+  String _whoLabel(Line m) => m.who == 'you' ? (h.me.name.isEmpty ? 'You' : h.me.name) : m.who;
+
+  /// Everything that sits above the message box: mention list, reply, link card, preview and the format bar.
+  Widget _above(BuildContext context, Chat chat, ColorScheme cs) {
+    return ValueListenableBuilder<TextEditingValue>(
+      valueListenable: _ctl,
+      builder: (_, v, __) {
+        final mq = mentionQuery(v);
+        final q = mq?.query.toLowerCase() ?? '';
+        final cands = mq == null ? <MentionCand>[] : mentionCandidates(h, chat).where((c) => c.name.toLowerCase().startsWith(q) || mentionToken(c.name).toLowerCase().startsWith('@$q')).take(6).toList();
+        final reply = _replyTo;
+        return Column(mainAxisSize: MainAxisSize.min, children: [
+          AnimatedSize(
+            duration: const Duration(milliseconds: 180),
+            curve: Curves.easeOutCubic,
+            child: cands.isEmpty ? const SizedBox(width: double.infinity) : MentionList(items: cands, onPick: (c) => _pickMention(mq!, c)),
+          ),
+          if (reply != null) Padding(padding: const EdgeInsets.fromLTRB(12, 0, 12, 6), child: QuoteBlock(who: 'Replying to ${_whoLabel(reply)}', text: _snippet(reply), ink: cs.primary, onClose: () => setState(() => _replyTo = null))),
+          if (_embBusy)
+            Padding(padding: const EdgeInsets.fromLTRB(16, 0, 16, 6), child: Row(children: [const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2)), const SizedBox(width: 10), Text('Making a link preview through Tor…', style: Theme.of(context).textTheme.bodySmall)]))
+          else if (_emb != null)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 0, 12, 6),
+              child: Align(alignment: Alignment.centerLeft, child: EmbedCard(h: h, embed: _emb!, ink: cs.onSurface, dense: true, onClose: () => setState(() {
+                _embDismissed.add(_embUrl ?? '');
+                _emb = null;
+              }))),
+            ),
+          if (_preview && v.text.trim().isNotEmpty)
+            Container(
+              width: double.infinity,
+              margin: const EdgeInsets.fromLTRB(12, 0, 12, 6),
+              padding: const EdgeInsets.all(12),
+              constraints: const BoxConstraints(maxHeight: 200),
+              decoration: BoxDecoration(color: cs.surfaceContainerHigh, borderRadius: BorderRadius.circular(16)),
+              child: SingleChildScrollView(child: MdText(v.text, style: TextStyle(color: cs.onSurface, height: 1.3), myId: h.myId, link: cs.primary)),
+            ),
+          if (_fmt) FormatBar(ctl: _ctl, preview: _preview, onPreview: () => setState(() => _preview = !_preview)),
+        ]);
+      },
     );
   }
 
@@ -740,10 +952,13 @@ class _ChatViewState extends State<ChatView> {
     return Padding(
       padding: const EdgeInsets.fromLTRB(10, 4, 10, 10),
       child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
-        IconButton.filledTonal(tooltip: 'Send a picture, video, sound or file', onPressed: _attach, icon: const Icon(Icons.attach_file)),
+        if (Skin.btnAttach) ...[IconButton.filledTonal(tooltip: 'Send a picture, video, sound or file', onPressed: _attach, icon: const Icon(Icons.attach_file)), const SizedBox(width: 4)],
+        if (Skin.btnGif) ...[IconButton.filledTonal(tooltip: 'GIFs', onPressed: () => showGifTray(context, h), icon: const Icon(Icons.gif_box_outlined)), const SizedBox(width: 4)],
+        if (Skin.btnWriter) ...[IconButton(tooltip: 'Formatting', isSelected: _fmt, onPressed: () => setState(() {
+          _fmt = !_fmt;
+          if (!_fmt) _preview = false;
+        }), icon: const Icon(Icons.text_format), selectedIcon: Icon(Icons.text_format, color: cs.primary)), const SizedBox(width: 4)],
         const SizedBox(width: 4),
-        IconButton.filledTonal(tooltip: 'GIFs', onPressed: () => showGifTray(context, h), icon: const Icon(Icons.gif_box_outlined)),
-        const SizedBox(width: 8),
         Expanded(
           child: Focus(
             onKeyEvent: (_, e) {
@@ -767,6 +982,9 @@ class _ChatViewState extends State<ChatView> {
                   return KeyEventResult.handled;
                 }
               }
+              if (e is KeyDownEvent && (HardwareKeyboard.instance.isControlPressed || HardwareKeyboard.instance.isMetaPressed)) {
+                if (FormatBar(ctl: _ctl, preview: _preview, onPreview: () {}).shortcut(e.logicalKey)) return KeyEventResult.handled;
+              }
               if (e is KeyDownEvent && e.logicalKey == LogicalKeyboardKey.enter && !HardwareKeyboard.instance.isShiftPressed && Account.desktop && Account.enterSends) {
                 _send();
                 return KeyEventResult.handled;
@@ -780,7 +998,7 @@ class _ChatViewState extends State<ChatView> {
               maxLines: 5,
               textInputAction: TextInputAction.newline,
               textCapitalization: TextCapitalization.sentences,
-              decoration: InputDecoration(hintText: 'Message ${chat.name}  ·  type / for actions', border: OutlineInputBorder(borderRadius: BorderRadius.circular(24), borderSide: BorderSide.none)),
+              decoration: InputDecoration(hintText: 'Message ${chat.name}  ·  / actions · @ mention', border: OutlineInputBorder(borderRadius: BorderRadius.circular(24), borderSide: BorderSide.none)),
             ),
           ),
         ),
@@ -936,6 +1154,7 @@ void showActions(BuildContext context, Hush h, {required bool wide}) {
               open();
             });
           }),
+          item(Icons.public, 'Join a community', 'Paste a community invite (runs on its own server)', () => joinCommunity(context, h)),
           item(Icons.chat_bubble_outline, 'Direct message', 'Open a chat with a contact', () async {
             final n = await pickContact(context, h);
             if (n != null) {

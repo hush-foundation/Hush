@@ -64,6 +64,10 @@ class Account {
   static bool get hasBio => meta['bio'] == true;
   static bool get lockEnabled => meta['lock'] == true && File(p.join(home, 'lock.json')).existsSync();
   static bool get isDecoy => activeHome != null && activeHome != home;
+  /// Ask for the lock password each time you leave and come back. Off by default (the lock then only applies when Hush starts).
+  static bool get lockOnLeave => prefs.getBool('lockOnLeave') ?? false;
+  /// Build link cards (through Tor) for links you send.
+  static bool get linkPreviews => prefs.getBool('linkPrev') ?? true;
   static int get lockAfter => prefs.getInt('lockAfter') ?? 0; // seconds away before the app locks (0 = as soon as you leave)
   static bool get updateCheck => prefs.getBool('updateCheck') ?? true; // look for a new version on each start
   static bool get bg => prefs.getBool('bg') ?? true; // stay connected in the background (Android)
@@ -323,7 +327,7 @@ class Account {
   }
 
   static void maybeLock(Duration away) {
-    if (session != null && lockEnabled && away.inSeconds >= lockAfter) locked.value = true;
+    if (session != null && lockEnabled && lockOnLeave && away.inSeconds >= lockAfter) locked.value = true;
   }
 
   // ---- stay connected when you leave the app (Android foreground service)

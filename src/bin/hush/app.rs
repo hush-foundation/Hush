@@ -35,6 +35,17 @@ pub struct Msg {
     /// How many extra times the same notice came in a row ("x3" in the chat).
     #[serde(default)]
     pub rep: u32,
+    /// Message id (0 = none). Comes from the header the sender put in front of the text.
+    #[serde(default)]
+    pub id: u64,
+    /// Public key (hex) of whoever wrote it; empty for old history and notices.
+    #[serde(default)]
+    pub by: String,
+    #[serde(default)]
+    pub pin: bool,
+    /// Deleted for everyone: the text and file are gone, a note remains.
+    #[serde(default)]
+    pub del: bool,
 }
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
@@ -184,6 +195,11 @@ pub struct App {
     /// After pairing or being removed, this device must restart; the engine stays frozen.
     paired: bool,
     force_dial: bool,
+    /// Messages from community servers, waiting for the app to read them: (number, server key, JSON).
+    com_in: std::collections::VecDeque<(u64, String, String)>,
+    com_seq: u64,
+    /// Who wrote the message that is about to be stored (set just before `push_at`).
+    hint_by: String,
     /// Set after we were handed the main role: the matching chat history may follow.
     hist_ok: bool,
     sync_busy: u64,
@@ -297,6 +313,9 @@ impl App {
             pair_got: 0,
             paired: false,
             force_dial: false,
+            hint_by: String::new(),
+            com_in: Default::default(),
+            com_seq: 0,
             hist_ok: false,
             sync_busy: 0,
             rx: HashMap::new(),
@@ -400,7 +419,15 @@ impl App {
             .rev()
             .take(300)
             .rev()
-            .map(|m| json!({"ts":m.ts,"who":m.who,"col":m.col,"text":m.text,"sys":m.sys,"file":m.file,"rep":m.rep}))
+            .map(|m| json!({"ts":m.ts,"who":m.who,"col":m.col,"text":m.text,"sys":m.sys,"file":m.file,"rep":m.rep,"id":m.id,"by":m.by,"pin":m.pin,"del":m.del}))
+            .collect();
+        let pins: Vec<_> = self.convos[self.cur]
+            .lines
+            .iter()
+            .filter(|m| m.pin && !m.del)
+            .rev()
+            .take(50)
+            .map(|m| json!({"id":m.id,"ts":m.ts,"who":m.who,"text":m.text}))
             .collect();
         let me_h = hex(&self.ident.pk);
         let group = match &self.convos[self.cur].key {
@@ -445,11 +472,11 @@ impl App {
             "cur": self.cur, "header": self.header(), "fp": fp(&self.ident.pk),
             "id": hex(&self.ident.pk), "invite": if addr.is_empty() { hex(&self.ident.pk) } else { format!("{}@{}", hex(&self.ident.pk), addr) },
             "addr": addr, "tor": self.tor, "torState": self.tor_state, "merr": self.media_err, "status": self.status, "tz": self.vault.tz, "socks": self.net.socks.load(std::sync::atomic::Ordering::Relaxed),
-            "contacts": contacts, "convos": convos, "lines": lines, "requests": self.requests_json(),
+            "contacts": contacts, "convos": convos, "lines": lines, "pins": pins, "coms": self.coms_json(), "comEv": self.com_in.iter().map(|(s, p, j)| json!({"s": s, "pk": p, "j": j})).collect::<Vec<_>>(), "requests": self.requests_json(),
             "group": group, "sched": sched, "blocked": people(&self.vault.blocked), "ignored": people(&self.vault.ignored),
             "autoMedia": !self.vault.no_auto_media,
             "myPres": {"status":self.vault.pres.status,"kind":self.vault.pres.kind,"text":self.vault.pres.text,"since":self.vault.pres.since},
-            "standby": !self.active(), "devId": self.dev_id, "restart": self.paired,
+            "standby": !self.active(), "devId": self.dev_id, "myPk": me_h, "restart": self.paired,
             "devs": self.vault.devs.iter().map(|d| json!({"id":d.id,"name":d.name,"me":d.id==self.dev_id,"main":d.id==self.vault.main,
                 "online": d.id != self.dev_id && self.by_peer.contains_key(&self.ident.pk)})).collect::<Vec<_>>(),
             "pair": {"code": if self.pair.is_some() { self.pair_code.clone() } else { String::new() },
@@ -504,9 +531,11 @@ impl App {
 
     /// `ts` is the sender's signed timestamp (capped at "now"). `dedupe` drops relay replays.
     fn put_at(&mut self, i: usize, ts: u64, who: &str, text: &str, sys: bool, dedupe: bool) {
-        let text: String = clean(text).chars().take(MAX_TEXT * 2).collect();
+        let text: String = clean_text(text).chars().take(MAX_TEXT * 2).collect();
         let who = clean(who);
         let ts = ts.min(now());
+        let by = if sys { String::new() } else if who == "you" { hex(&self.ident.pk) } else { std::mem::take(&mut self.hint_by) };
+        let id = if sys { 0 } else { split_head(&text).and_then(|(h, _)| h["i"].as_u64()).unwrap_or(0) };
         let unread = i != self.cur;
         let c = &mut self.convos[i];
         if sys && c.lines.last().map_or(false, |m| m.sys && m.text == text) {
@@ -516,6 +545,9 @@ impl App {
             }
             self.dirty = true;
             return;
+        }
+        if id != 0 && c.lines.iter().rev().take(2000).any(|m| m.id == id && m.by == by) {
+            return; // the same message again (a replay)
         }
         if dedupe
             && c.lines.iter().rev().take(300).any(|m| !m.sys && m.who == who && m.text == text && m.ts.abs_diff(ts) <= 5)
@@ -527,7 +559,7 @@ impl App {
         if !sys && who != "you" {
             c.inc += 1;
         }
-        c.lines.insert(pos, Msg { ts, who, col, text, sys, file: None, rep: 0 });
+        c.lines.insert(pos, Msg { ts, who, col, text, sys, file: None, rep: 0, id, by, pin: false, del: false });
         if c.lines.len() > 2000 {
             c.lines.drain(..500);
         }
@@ -990,7 +1022,7 @@ impl App {
         if who != "you" {
             c.inc += 1;
         }
-        c.lines.insert(pos, Msg { ts: ts.min(now()), who, col, text, sys: false, file: Some(file), rep: 0 });
+        c.lines.insert(pos, Msg { ts: ts.min(now()), who, col, text, sys: false, file: Some(file), rep: 0, id: 0, by: String::new(), pin: false, del: false });
         if unread {
             c.unread += 1;
         }
@@ -1043,6 +1075,10 @@ impl App {
                     if self.by_peer.get(&c.peer) == Some(&id) {
                         self.by_peer.remove(&c.peer);
                         self.pres.remove(&c.peer);
+                        if self.is_com(&c.peer) {
+                            self.com_push(&c.peer, r#"{"op":"_down"}"#.into());
+                            return;
+                        }
                         if c.peer == self.ident.pk {
                             return; // our other device: no chat for it
                         }
@@ -1055,6 +1091,10 @@ impl App {
                 self.dialing.remove(&peer);
                 if peer == self.ident.pk {
                     return; // our other device is just offline
+                }
+                if self.is_com(&peer) {
+                    self.com_push(&peer, json!({"op": "_fail", "why": clean(&why)}).to_string());
+                    return;
                 }
                 if matches!(self.pair_to, Some((p, _, _)) if p == peer) {
                     self.pair_to = None;
@@ -1115,6 +1155,10 @@ impl App {
         }
         self.conns.insert(id, Conn { peer, link: link.clone(), initiator });
         self.by_peer.insert(peer, id);
+        if self.is_com(&peer) {
+            self.com_push(&peer, r#"{"op":"_up"}"#.into());
+            return;
+        }
         let name = self.name_of(&peer);
         if let Some(s) = self.vault.servers.iter().find(|s| s.pk == hex(&peer)).cloned() {
             self.sys(&format!("● connected to server {}", s.name));
@@ -1162,6 +1206,15 @@ impl App {
             return;
         };
         if self.by_peer.get(&peer) != Some(&id) {
+            return;
+        }
+        if self.is_com(&peer) {
+            match dec::<ComFrame>(&data) {
+                Ok(f) if f.0.len() <= COM_MAX => self.com_push(&peer, f.0),
+                _ => {
+                    self.conns.remove(&id);
+                }
+            }
             return;
         }
         if self.vault.servers.iter().any(|s| s.pk == hex(&peer)) {
@@ -1328,7 +1381,15 @@ impl App {
         match kind {
             Kind::Text(t) => {
                 if t.chars().count() <= MAX_TEXT {
+                    if let Some((h, _)) = split_head(&t) {
+                        if h.get("c").is_some() {
+                            self.on_ctl(&key, &from, &h);
+                            return;
+                        }
+                    }
+                    self.hint_by = hex(&from);
                     self.push_at(&key, ts, &who, &t);
+                    self.hint_by.clear();
                 }
             }
             Kind::Offer(o) => {
@@ -1485,6 +1546,7 @@ impl App {
         let h = hex(pk);
         self.state_of(pk).is_some()
             || self.vault.servers.iter().any(|s| s.pk == h)
+            || self.vault.coms.iter().any(|s| s.pk == h)
             || self.vault.groups.iter().any(|g| g.members.iter().any(|m| m.pk == h))
     }
 
@@ -1530,6 +1592,7 @@ impl App {
             Some(i) => {
                 // we had saved or asked them too: that settles it
                 self.vault.contacts[i].state = 0;
+                self.adopt_name(&h);
                 self.save();
                 self.send_to(peer, &Peer::Accept);
                 self.send_profile(peer);
@@ -1556,6 +1619,7 @@ impl App {
         let h = hex(&peer);
         let Some(c) = self.vault.contacts.iter_mut().find(|c| c.pk == h && c.state == 2) else { return };
         c.state = 0;
+        self.adopt_name(&h);
         self.save();
         self.send_profile(peer);
         let n = self.name_of(&peer);
@@ -1644,7 +1708,8 @@ impl App {
         }
         let k = hex(&peer);
         if self.vault.profiles.get(&k) != Some(&p) {
-            self.vault.profiles.insert(k, p.clone());
+            self.vault.profiles.insert(k.clone(), p.clone());
+            self.adopt_name(&k);
             self.save();
             self.gc_media();
         }
@@ -2009,6 +2074,11 @@ impl App {
             self.connect_server(&s);
         }
         let mut todo = vec![];
+        for c in &self.vault.coms {
+            if let (Ok(p), a) = (unhex32(&c.pk), c.addr.clone()) {
+                todo.push((p, a));
+            }
+        }
         for g in &self.vault.groups {
             let host = g.star_host.as_deref().and_then(|h| unhex32(h).ok());
             for m in &g.members {
@@ -2399,6 +2469,8 @@ impl App {
                 self.vault.requests.remove(n - 1);
                 if let Some(c) = self.vault.contacts.iter_mut().find(|c| c.pk == r.pk) {
                     c.state = 0;
+                    self.vault.profiles.insert(r.pk.clone(), r.prof.clone());
+                    self.adopt_name(&r.pk);
                 } else {
                     self.vault.contacts.push(Contact { name: uniq, pk: r.pk.clone(), addr: r.addr.clone(), state: 0 });
                 }
@@ -2420,6 +2492,98 @@ impl App {
                 }
                 self.vault.requests.remove(n - 1);
                 self.save();
+            }
+            "com_add" => {
+                // /com_add <key>@<address> [name]
+                let inv = a.get(1).ok_or_else(|| anyhow!("usage: /com_add <key>@<address> [name]"))?;
+                let (pk, addr) = split_invite(inv.trim_start_matches("hushcom:"))?;
+                let addr = addr.filter(|a| good_addr(a)).ok_or_else(|| anyhow!("the invite has no address"))?;
+                if pk == self.ident.pk {
+                    bail!("that is you");
+                }
+                let name: String = clean(&rest_after(line, 2)).chars().take(40).collect();
+                let h = hex(&pk);
+                if let Some(c) = self.vault.coms.iter_mut().find(|c| c.pk == h) {
+                    c.addr = addr.clone();
+                } else {
+                    if self.vault.coms.len() >= 40 {
+                        bail!("you have too many communities");
+                    }
+                    self.vault.coms.push(ComRec { pk: h, addr: addr.clone(), name: if name.is_empty() { "Community".into() } else { name } });
+                }
+                self.save();
+                self.dial(pk, addr);
+            }
+            "com_name" => {
+                let h = a.get(1).ok_or_else(|| anyhow!("which community?"))?.to_string();
+                let name: String = clean(&rest_after(line, 2)).chars().take(40).collect();
+                if let Some(c) = self.vault.coms.iter_mut().find(|c| c.pk == h) {
+                    if !name.is_empty() {
+                        c.name = name;
+                        self.save();
+                    }
+                }
+            }
+            "com_rm" => {
+                let h = a.get(1).ok_or_else(|| anyhow!("which community?"))?.to_string();
+                self.vault.coms.retain(|c| c.pk != h);
+                if let Ok(pk) = unhex32(&h) {
+                    if let Some(id) = self.by_peer.remove(&pk) {
+                        self.conns.remove(&id);
+                    }
+                }
+                self.com_in.retain(|(_, p, _)| *p != h);
+                self.save();
+            }
+            "com_send" => {
+                // /com_send <key> <json>
+                let h = a.get(1).ok_or_else(|| anyhow!("which community?"))?;
+                let pk = unhex32(h)?;
+                if !self.is_com(&pk) {
+                    bail!("unknown community");
+                }
+                let j = rest_after(line, 2);
+                if j.len() > COM_MAX {
+                    bail!("that is too big to send");
+                }
+                let Some(c) = self.by_peer.get(&pk).and_then(|id| self.conns.get(id)) else { bail!("not connected to the community yet") };
+                c.link.try_send(enc(&ComFrame(j))?);
+            }
+            "com_ack" => {
+                let n: u64 = a.get(1).ok_or_else(|| anyhow!("which number?"))?.parse()?;
+                while self.com_in.front().map_or(false, |(s, _, _)| *s <= n) {
+                    self.com_in.pop_front();
+                }
+            }
+            "ctl" => {
+                // delete or pin one message: /ctl {"c":"del","t":123}
+                let v: serde_json::Value = serde_json::from_str(&rest_after(line, 1)).map_err(|_| anyhow!("bad request"))?;
+                let key = self.convos[self.cur].key.clone().ok_or_else(|| anyhow!("open a chat first"))?;
+                let me = self.ident.pk;
+                if !self.apply_ctl(&key, &me, &v) {
+                    bail!("you are not allowed to do that here");
+                }
+                let text = format!("\u{2063}{}\u{2064}", json!({"c": v["c"], "t": v["t"], "on": v["on"]}));
+                self.send_ctl(&key, text).await;
+            }
+            "lrm" => {
+                // remove one message from this device only
+                let id: u64 = a.get(1).ok_or_else(|| anyhow!("which message?"))?.parse()?;
+                let i = self.cur;
+                self.convos[i].lines.retain(|m| m.id != id || m.id == 0);
+                self.dirty = true;
+            }
+            "fwd" => {
+                // send a copy of a message to another chat: /fwd <chat number> <text>
+                let i: usize = a.get(1).ok_or_else(|| anyhow!("which chat?"))?.parse()?;
+                if i >= self.convos.len() || self.convos[i].key.is_none() {
+                    bail!("no such chat");
+                }
+                let text = rest_after(line, 2);
+                let keep = self.cur;
+                self.cur = i;
+                self.send_text(text).await;
+                self.cur = keep;
             }
             "mute" => {
                 let i: usize = a.get(1).ok_or_else(|| anyhow!("usage: /mute <chat> <minutes|forever|0>"))?.parse()?;
@@ -2722,7 +2886,7 @@ impl App {
                 let key = self.convos[self.cur].key.clone();
                 let Some(Key::Group(gid)) = key.clone() else { bail!("scheduling works in group chats") };
                 let at: u64 = a.get(1).ok_or_else(|| anyhow!("when?"))?.parse()?;
-                let text: String = clean(&rest_after(line, 2)).chars().take(MAX_TEXT).collect();
+                let text: String = clean_text(&rest_after(line, 2)).chars().take(MAX_TEXT).collect();
                 if text.is_empty() {
                     bail!("write a message to schedule");
                 }
@@ -3393,5 +3557,181 @@ impl App {
         self.by_peer.clear();
         self.paired = true;
         self.pair_state = "removed".into();
+    }
+}
+
+
+/// Messages may start with a small header: `\u{2063}{json}\u{2064}text`. It carries the message id and
+/// anything the app wants to attach (reply, link card); the core only reads the id and the control requests.
+pub fn split_head(t: &str) -> Option<(serde_json::Value, &str)> {
+    let rest = t.strip_prefix('\u{2063}')?;
+    let (h, body) = rest.split_once('\u{2064}')?;
+    if h.len() > 4000 {
+        return None;
+    }
+    Some((serde_json::from_str(h).ok()?, body))
+}
+
+impl App {
+    /// May `actor` change a message written by `target` (delete)?
+    fn can_mod(&self, key: &Key, actor: &str, target: &str) -> bool {
+        if !actor.is_empty() && actor == target {
+            return true;
+        }
+        if let Key::Group(gid) = key {
+            if let Some(g) = self.group(gid) {
+                if g.owner.is_empty() {
+                    return false;
+                }
+                if g.owner == actor {
+                    return true;
+                }
+                if g.admins.iter().any(|a| a == actor) {
+                    return !target.is_empty() && target != g.owner && !g.admins.iter().any(|a| a == target);
+                }
+            }
+        }
+        false
+    }
+
+    /// Delete or pin one message after checking the actor's rights. Returns whether it was allowed.
+    fn apply_ctl(&mut self, key: &Key, actor: &[u8; 32], v: &serde_json::Value) -> bool {
+        let actor_h = hex(actor);
+        let me_h = hex(&self.ident.pk);
+        let Some(t) = v["t"].as_u64().filter(|t| *t != 0) else { return false };
+        let Some(i) = self.convos.iter().position(|c| c.key.as_ref() == Some(key)) else { return false };
+        let Some(pos) = self.convos[i].lines.iter().rposition(|m| m.id == t && !m.sys) else { return false };
+        let by = {
+            let m = &self.convos[i].lines[pos];
+            if !m.by.is_empty() { m.by.clone() } else if m.who == "you" { me_h.clone() } else { String::new() }
+        };
+        match v["c"].as_str() {
+            Some("del") => {
+                if !self.can_mod(key, &actor_h, &by) {
+                    return false;
+                }
+                let m = &mut self.convos[i].lines[pos];
+                m.del = true;
+                m.pin = false;
+                m.text.clear();
+                m.file = None;
+            }
+            Some("pin") => {
+                let ok = match key {
+                    Key::Group(gid) => self.group(gid).map_or(false, |g| g.is_admin(&actor_h)),
+                    _ => true,
+                };
+                if !ok {
+                    return false;
+                }
+                let m = &mut self.convos[i].lines[pos];
+                if m.del {
+                    return false;
+                }
+                m.pin = v["on"].as_bool().unwrap_or(true);
+            }
+            _ => return false,
+        }
+        self.dirty = true;
+        true
+    }
+
+    /// A delete or pin request from somebody else.
+    fn on_ctl(&mut self, key: &Key, from: &[u8; 32], h: &serde_json::Value) {
+        if *from == self.ident.pk {
+            return;
+        }
+        if !self.apply_ctl(key, from, h) {
+            return; // not allowed, or we do not have that message: ignored
+        }
+    }
+
+    /// Send a control message without showing it as a chat line.
+    async fn send_ctl(&mut self, key: &Key, text: String) {
+        if !self.active() {
+            return;
+        }
+        match self.out_for(key) {
+            Ok(out) => {
+                if let Ok(n) = out.emit(Kind::Text(text), true, false).await {
+                    self.mark(n);
+                }
+            }
+            Err(_) => {
+                if let Key::Dm(pk) = key {
+                    if let (Some(addr), Ok(f)) = (self.addr_of(pk), enc(&Peer::Text(text))) {
+                        self.pending.entry(*pk).or_default().push(f);
+                        self.dial(*pk, addr);
+                    }
+                }
+            }
+        }
+    }
+}
+
+impl App {
+    /// A friend who was saved under the temporary code name (f + the start of their key) gets their real
+    /// account name as soon as we are friends and know it. Names you chose yourself are never touched.
+    fn adopt_name(&mut self, pkh: &str) {
+        let Some(ci) = self.vault.contacts.iter().position(|c| c.pk == pkh) else { return };
+        let temp = format!("f{}", &pkh[..pkh.len().min(6)]);
+        if self.vault.contacts[ci].state != 0 || self.vault.contacts[ci].name != temp {
+            return;
+        }
+        let Some(p) = self.vault.profiles.get(pkh) else { return };
+        let base: String = p
+            .name
+            .chars()
+            .map(|c| if c.is_whitespace() { '_' } else { c })
+            .filter(|c| c.is_alphanumeric() || *c == '_' || *c == '-' || *c == '.')
+            .take(20)
+            .collect();
+        if base.is_empty() {
+            return;
+        }
+        let mut uniq = base.clone();
+        let mut i = 2;
+        while self.vault.contacts.iter().any(|c| c.pk != pkh && c.name.eq_ignore_ascii_case(&uniq)) {
+            uniq = format!("{base}{i}");
+            i += 1;
+        }
+        let old = std::mem::replace(&mut self.vault.contacts[ci].name, uniq.clone());
+        if let Ok(pk) = unhex32(pkh) {
+            let key = Key::Dm(pk);
+            if let Some(cv) = self.convos.iter_mut().find(|c| c.key.as_ref() == Some(&key)) {
+                cv.title = format!("@{uniq}");
+                for m in cv.lines.iter_mut() {
+                    if m.who == old {
+                        m.who = uniq.clone();
+                    }
+                }
+            }
+        }
+        self.dirty = true;
+    }
+}
+
+impl App {
+    fn is_com(&self, pk: &[u8; 32]) -> bool {
+        let h = hex(pk);
+        self.vault.coms.iter().any(|c| c.pk == h)
+    }
+
+    /// Hand a message from a community server to the app (it asks for them with `/com_ack`).
+    fn com_push(&mut self, pk: &[u8; 32], json: String) {
+        self.com_seq += 1;
+        self.com_in.push_back((self.com_seq, hex(pk), json));
+        while self.com_in.len() > 400 {
+            self.com_in.pop_front();
+        }
+        self.dirty = true;
+    }
+
+    fn coms_json(&self) -> Vec<serde_json::Value> {
+        self.vault
+            .coms
+            .iter()
+            .map(|c| json!({"pk": c.pk, "name": c.name, "addr": c.addr, "up": unhex32(&c.pk).ok().map_or(false, |p| self.by_peer.contains_key(&p))}))
+            .collect()
     }
 }

@@ -10,7 +10,7 @@
 
 <p align="center">
   <a href="https://github.com/Sub-2-Sabz/Hush/actions/workflows/build.yml"><img src="https://github.com/Sub-2-Sabz/Hush/actions/workflows/build.yml/badge.svg" alt="build"></a>
-  <img src="https://img.shields.io/badge/status-beta%200.6.5-F2B345" alt="beta 0.6.5">
+  <img src="https://img.shields.io/badge/status-beta%200.7.0-F2B345" alt="beta 0.7.0">
   <img src="https://img.shields.io/badge/platforms-Android%20%C2%B7%20Windows%20%C2%B7%20Linux-444" alt="platforms">
   <img src="https://img.shields.io/badge/license-GPLv3-444" alt="GPLv3">
 </p>
@@ -21,11 +21,14 @@
 
 Hush is a messenger for Android, Windows and Linux that needs no account, no phone number and no server. Your identity is a key pair made on your device. Friends find each other by swapping invites, and every message travels directly between devices over Tor, so nobody in the middle sees who talks to whom from a central place.
 
-- **Direct messages, groups and channels.** Groups run peer to peer (mesh) or through one member as a hub (star), with an owner, admins, a group profile, kick, ban and timeout, scheduled messages and an optional screenshot blocker. Channels use a relay you host yourself, if you want one. Communities (servers with channels and roles) are planned for 0.7.
+- **Direct messages, groups and channels.** Groups run peer to peer (mesh) or through one member as a hub (star), with an owner, admins, a group profile, kick, ban and timeout, scheduled messages and an optional screenshot blocker. Channels use a relay you host yourself, if you want one. **Communities** (Discord-style servers with categories, channels, forums, roles, join questions, moderation and scheduled messages) run on a server someone hosts; see [docs/COMMUNITY_PROTOCOL.md](docs/COMMUNITY_PROTOCOL.md). The server can read what is said in a community, unlike in direct messages and groups.
 - **Two devices, one account, no server.** Pair a second device with a one-time code over Tor. Contacts, groups, profile, settings and chats stay in step, and one device is "main" (receives messages) while the other mirrors it and can take over with one tap.
 - **Status you choose.** Online, Away, Busy or Invisible, plus an activity like Playing or Listening with a timer. Friends see it live, peer to peer. Hush never looks at what else you run.
 - **Notifications that stay on your device.** Raised locally on Windows, Linux and Android (no push service). Hide the text, mute any chat for a while or for good, and set sound and vibration per chat.
-- **GIFs.** Your own GIF library, and optional Tenor search through Tor with your own API key.
+- **A real writer.** Discord-style markdown (bold, italic, underline, strike, spoilers, code blocks, quotes, headings, lists, masked links), `@mentions` in every chat type, replies, forwarding, copying, pinning, and deleting your own messages (or others' with permission).
+- **Link cards.** The sender's app builds a card (a GitHub repository, a video, a page) through Tor and attaches it. Your app only contacts the site if you tap "Load picture". Links open only after you confirm the real address.
+- **GIFs.** Your own GIF library, and optional GIPHY search through Tor with your own API key.
+- **Customize everything.** Colours, roundness, outlines, glow, bars, side or bottom navigation, tab order, names and icons, home-screen cards, composer buttons, your own app logo and name, wallpapers inside chat bubbles (still or animated), quick looks, and sharing a look as text.
 - **People controls.** Unfriend, block or ignore anyone, and leave any group.
 - **Media right in the chat.** Pictures, videos and sounds from friends and group members open in the chat without an accept step. They are checked first, and the location data in pictures you send is removed.
 - **Friends, not strangers.** Paste an invite, preview the person's profile, then send a friend request. Until they accept, nothing but the request itself can reach them or you.
@@ -102,7 +105,11 @@ Hush looks at this repository's latest release every time it opens (over Tor, un
 - **Group moderation is cooperative.** Timeouts, bans and the screenshot blocker are enforced by every member's app. A modified app can ignore them, and nothing can stop a photo of the screen. The screenshot blocker works on Android and Windows only; Linux has no way to do it. Groups made before 0.6 have no owner and no moderation tools.
 - **Linked devices share one identity key.** Anyone who gets into a linked device (and your password or lock) is you. A lost device cannot be revoked remotely; unlink it from the main device if you can. Pictures and files stay on the device that received them, and a forced takeover can lose changes made on the other device. Two devices at most.
 - **Status and "away" are visible to friends** while you are connected. Invisible hides your activity, but friends can still see that a link to you is up.
-- **GIF search** goes through Tor, but Tenor sees your search words. It is off until you add your own key.
+- **GIF search** goes through Tor, but GIPHY sees your search words. It is off until you add your own key.
+- **Link cards are claimed by the sender.** A card, a reply quote or a forwarded name can be forged by a modified app, so treat them as "this person says". Instagram and similar sites only give a generic card without a login.
+- **Delete and pin reach people who are online.** Others get them when they next connect; a modified app can ignore them. Deleted-for-everyone is a request, not erasure.
+- **Communities are server-based.** The server's owner can read everything in them, and community screenshot blocking is a request like in groups. Communities in this version are text and links only. The server software is separate (see the protocol document).
+- **The app lock is a screen lock.** It is off when you leave the app by default; turn it on in Settings if you want it to ask every time.
 - **Notification text** is shown by the system, so lock-screen and notification history may keep it. Use "Hide message text" if that matters.
 - **Pictures from others are decoded by the system.** Hush checks their type and size first, but image and video decoders have had bugs. Turn off "Show pictures, videos and sounds right away" in Settings if you want to choose each one.
 - **Metadata.** A star hub or a relay you use sees who talks, when and how much, but not the content.

@@ -81,7 +81,7 @@ class _SettingsPageState extends State<SettingsPage> {
 
   Future<void> _setLock() async {
     if (!await _verifyLock() || !mounted) return;
-    final r = await askFields(context, Account.lockEnabled ? 'New lock password' : 'App lock password', ['Password (min 6)', 'Repeat password'], ok: 'Save', obscure: true, note: 'Locks the app when you leave it. Hush stays connected in the background. This is separate from your sign-in password, so pick one you can type quickly.');
+    final r = await askFields(context, Account.lockEnabled ? 'New lock password' : 'App lock password', ['Password (min 6)', 'Repeat password'], ok: 'Save', obscure: true, note: 'Asked when Hush starts (you can also lock it every time you leave, in the same menu). Hush stays connected in the background. This is separate from your sign-in password, so pick one you can type quickly.');
     if (r == null || r[0].isEmpty) return;
     if (r[0] != r[1]) return _snack('Passwords do not match');
     final e = await Account.setLock(r[0]);
@@ -158,11 +158,22 @@ class _SettingsPageState extends State<SettingsPage> {
                       ListTile(
                         leading: const Icon(Icons.lock_outline),
                         title: const Text('App lock'),
-                        subtitle: Text(Account.lockEnabled ? 'On. Tap to change the password' : 'Off. Lock Hush with a password when you leave it'),
+                        subtitle: Text(Account.lockEnabled ? 'On. Tap to change the password' : 'Off. Protect Hush with a password'),
                         onTap: _setLock,
                         trailing: Switch(value: Account.lockEnabled, onChanged: (v) => v ? _setLock() : _lockOff()),
                       ),
                       if (Account.lockEnabled)
+                        SwitchListTile(
+                          secondary: const Icon(Icons.login),
+                          title: const Text('Ask for the password when I come back'),
+                          subtitle: const Text('Off: Hush only asks when it starts. On: it locks every time you leave the app'),
+                          value: Account.lockOnLeave,
+                          onChanged: (v) async {
+                            await Account.prefs.setBool('lockOnLeave', v);
+                            setState(() {});
+                          },
+                        ),
+                      if (Account.lockEnabled && Account.lockOnLeave)
                         ListTile(
                           leading: const Icon(Icons.timer_outlined),
                           title: const Text('Lock after leaving'),
@@ -237,6 +248,16 @@ class _SettingsPageState extends State<SettingsPage> {
                         value: h.autoMedia,
                         onChanged: (v) {
                           h.setAutoMedia(v);
+                          setState(() {});
+                        },
+                      ),
+                      SwitchListTile(
+                        secondary: const Icon(Icons.link),
+                        title: const Text('Make link cards when I send links'),
+                        subtitle: const Text('Your app fetches the page title and picture through Tor and attaches them. Turn off to send plain links. Cards you receive only load a picture when you tap'),
+                        value: Account.linkPreviews,
+                        onChanged: (v) async {
+                          await Account.prefs.setBool('linkPrev', v);
                           setState(() {});
                         },
                       ),

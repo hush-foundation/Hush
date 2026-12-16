@@ -127,10 +127,15 @@ class MainActivity : FlutterFragmentActivity() {{
                     "secure" -> {{
                         val on = call.arguments as Boolean
                         runOnUiThread {{
-                            if (on) window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
-                            else window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                            try {{
+                                if (on) window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
+                                else window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                                if (Build.VERSION.SDK_INT >= 33) setRecentsScreenshotEnabled(!on)
+                                result.success((window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE != 0) == on)
+                            }} catch (e: Exception) {{
+                                result.success(false)
+                            }}
                         }}
-                        result.success(null)
                     }}
                     "setIcon" -> {{
                         setIcon(call.arguments as String)

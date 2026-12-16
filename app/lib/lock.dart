@@ -43,7 +43,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       if (!Account.isAway) {
         _left ??= DateTime.now();
         // lock the moment you leave, so nothing is visible when you come back
-        if (Account.lockAfter == 0) Account.lockNow();
+        if (Account.lockOnLeave && Account.lockAfter == 0) Account.lockNow();
       }
     }
     if (s == AppLifecycleState.resumed) {

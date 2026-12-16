@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'account.dart';
 import 'core.dart';
 import 'profile.dart';
+import 'skin_page.dart';
 import 'theme.dart';
 import 'themes_page.dart';
 import 'wallpaper.dart';
@@ -61,6 +62,7 @@ class _LookPageState extends State<LookPage> {
                 child: Card(
                   child: Column(children: [
                     ListTile(leading: CircleAvatar(backgroundColor: cur.seed, radius: 14), title: const Text('App themes'), subtitle: Text('${cur.name}. Classic, frosted glass and liquid glass'), trailing: const Icon(Icons.chevron_right), onTap: () => go(const ThemesPage())),
+                    ListTile(leading: const Icon(Icons.auto_fix_high), title: const Text('Customize everything'), subtitle: const Text('Colours, shapes, bars, tabs, layout, logo, bubble wallpapers'), trailing: const Icon(Icons.chevron_right), onTap: () => go(const SkinPage())),
                     ListTile(leading: const Icon(Icons.tune), title: const Text('Make your own theme'), subtitle: const Text('Colour, light or dark, glass, roundness, font'), trailing: const Icon(Icons.chevron_right), onTap: () => go(const ThemeBuilderPage())),
                   ]),
                 ),

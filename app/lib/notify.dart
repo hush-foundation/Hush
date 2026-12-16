@@ -20,7 +20,11 @@ class Notify with WidgetsBindingObserver {
   static bool _primed = false;
 
   // ---- settings (this device only)
+  /// Is Hush on screen right now?
+  static bool get foreground => _fg;
   static bool get on => Account.prefs.getBool('nOn') ?? true;
+  /// An @mention still notifies you in a chat you muted.
+  static bool get mentionBypass => Account.prefs.getBool('nMention') ?? true;
   static bool get hide => Account.prefs.getBool('nHide') ?? false;
   static bool get sound => Account.prefs.getBool('nSound') ?? true;
   static int get vibe => Account.prefs.getInt('nVibe') ?? 1;
@@ -86,7 +90,8 @@ class Notify with WidgetsBindingObserver {
       final before = _seen[c.key];
       _seen[c.key] = c.inc;
       if (before == null || c.inc <= before || c.isHome) continue;
-      if (!on || Account.isDecoy || c.muted || c.key.isEmpty) continue;
+      final loud = c.ment && mentionBypass;
+      if (!on || Account.isDecoy || (c.muted && !loud) || c.key.isEmpty) continue;
       final open = _fg && h.cur == c.i;
       if (_fg && !open) {
         // the app is open on another chat: the unread badge is enough
@@ -94,7 +99,7 @@ class Notify with WidgetsBindingObserver {
       }
       if (open) continue;
       final n = c.inc - before;
-      final body = hide ? (n == 1 ? 'New message' : '$n new messages') : (n == 1 ? c.last : '$n new messages · ${c.last}');
+      final body = hide ? (c.ment ? 'Someone mentioned you' : (n == 1 ? 'New message' : '$n new messages')) : (c.ment ? 'Mentioned you: ${c.last}' : (n == 1 ? c.last : '$n new messages · ${c.last}'));
       final title = hide ? 'Hush' : c.name;
       final o = forChat(c.key);
       show(c.key, title, body, sound: o.sound, vibe: o.vibe);

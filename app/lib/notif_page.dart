@@ -129,6 +129,7 @@ class _NotificationsPageState extends State<NotificationsPage> {
                 child: Card(
                   child: Column(children: [
                     SwitchListTile(secondary: const Icon(Icons.notifications_outlined), title: const Text('Message notifications'), subtitle: const Text('Raised on this device by Hush itself. No Google or Apple push service is involved, so nothing about your chats leaves the device'), value: Notify.on, onChanged: (v) => _b('nOn', v)),
+                    SwitchListTile(secondary: const Icon(Icons.alternate_email), title: const Text('Mentions break through mute'), subtitle: const Text('You still get notified when someone @mentions you in a muted chat'), value: Notify.mentionBypass, onChanged: Notify.on ? (v) => _b('nMention', v) : null),
                     SwitchListTile(secondary: const Icon(Icons.visibility_off_outlined), title: const Text('Hide message text'), subtitle: const Text('Show only "New message", not who or what'), value: Notify.hide, onChanged: Notify.on ? (v) => _b('nHide', v) : null),
                   ]),
                 ),

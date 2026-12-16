@@ -7,6 +7,7 @@ import 'account.dart';
 import 'auth.dart';
 import 'home.dart';
 import 'lock.dart';
+import 'skin.dart';
 import 'theme.dart';
 import 'wallpaper.dart';
 import 'widgets.dart';
@@ -33,7 +34,7 @@ class HushApp extends StatelessWidget {
           title: 'Hush',
           debugShowCheckedModeBanner: false,
           navigatorKey: navKey,
-          theme: t.build(wall: wall.active),
+          theme: Skin.apply(t.build(wall: wall.active)),
           builder: (ctx, child) {
             final scaled = MediaQuery(
               data: MediaQuery.of(ctx).copyWith(textScaler: TextScaler.linear(Account.textScale)),

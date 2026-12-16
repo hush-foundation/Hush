@@ -43,11 +43,11 @@ class GifStore {
     } catch (_) {}
   }
 
-  // ---- search (Tenor, always through Tor, with your own API key)
-  static String get key => Account.prefs.getString('tenorKey') ?? '';
-  static Future<void> setKey(String k) => Account.prefs.setString('tenorKey', k.trim());
+  // ---- search (GIPHY, always through Tor, with your own API key)
+  static String get key => Account.prefs.getString('giphyKey') ?? '';
+  static Future<void> setKey(String k) => Account.prefs.setString('giphyKey', k.trim());
 
-  static bool _okHost(Uri u) => u.scheme == 'https' && (u.host.endsWith('.tenor.com') || u.host == 'tenor.com' || u.host.endsWith('.googleapis.com'));
+  static bool _okHost(Uri u) => u.scheme == 'https' && (u.host.endsWith('.giphy.com') || u.host == 'giphy.com');
 
   static Future<Uint8List?> _fetch(Uri u, int socks, int cap) async {
     if (!_okHost(u) || socks <= 0) return null;
@@ -76,16 +76,16 @@ class GifStore {
 
   static Future<List<GifHit>> search(Hush h, String q) async {
     if (key.isEmpty || h.socks <= 0) return [];
-    final u = Uri.https('tenor.googleapis.com', '/v2/search', {'q': q, 'key': key, 'client_key': 'hush', 'limit': '24', 'media_filter': 'tinygif,gif', 'contentfilter': 'medium'});
+    final u = Uri.https('api.giphy.com', '/v1/gifs/search', {'api_key': key, 'q': q, 'limit': '24', 'rating': 'pg-13', 'lang': 'en'});
     final raw = await _fetch(u, h.socks, 1 << 20);
     if (raw == null) return [];
     try {
       final m = jsonDecode(utf8.decode(raw, allowMalformed: true)) as Map<String, dynamic>;
       final out = <GifHit>[];
-      for (final r in (m['results'] as List? ?? [])) {
-        final f = (r['media_formats'] as Map?) ?? const {};
-        final tiny = Uri.tryParse((f['tinygif']?['url'] as String?) ?? '');
-        final full = Uri.tryParse((f['gif']?['url'] as String?) ?? '');
+      for (final r in (m['data'] as List? ?? [])) {
+        final f = (r['images'] as Map?) ?? const {};
+        final tiny = Uri.tryParse((f['fixed_width_small']?['url'] as String?) ?? '');
+        final full = Uri.tryParse((f['downsized']?['url'] as String?) ?? '');
         if (tiny != null && full != null && _okHost(tiny) && _okHost(full)) out.add(GifHit(tiny, full));
       }
       return out;
@@ -108,7 +108,7 @@ class GifHit {
   final Uri tiny, full;
 }
 
-/// The GIF tray: your library, plus search if you added a Tenor key.
+/// The GIF tray: your library, plus search if you added a GIPHY key.
 Future<void> showGifTray(BuildContext context, Hush h) {
   return showHushSheet<void>(context, (ctx) => _GifTray(h: h));
 }
@@ -149,7 +149,7 @@ class _GifTrayState extends State<_GifTray> with SingleTickerProviderStateMixin 
   }
 
   Future<void> _add() async {
-    final r = await Account.away(() => FilePicker.pickFiles(type: FileType.custom, allowedExtensions: GifStore.exts));
+    final r = await Account.away(() => FilePicker.pickFiles(type: FileType.custom, allowedExtensions: GifStore.exts, allowMultiple: true));
     var skipped = 0;
     for (final f in r) {
       final path = f.path;
@@ -177,7 +177,7 @@ class _GifTrayState extends State<_GifTray> with SingleTickerProviderStateMixin 
     setState(() {
       _busy = false;
       _hits = r;
-      if (r.isEmpty) _msg = h.socks <= 0 ? 'Tor is not ready yet. Search only works through Tor.' : 'Nothing found, or Tenor could not be reached through Tor.';
+      if (r.isEmpty) _msg = h.socks <= 0 ? 'Tor is not ready yet. Search only works through Tor.' : 'Nothing found, or GIPHY could not be reached through Tor.';
     });
   }
 
@@ -262,9 +262,9 @@ class _GifTrayState extends State<_GifTray> with SingleTickerProviderStateMixin 
         child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
           Icon(Icons.search_off, size: 42, color: cs.onSurfaceVariant),
           const SizedBox(height: 12),
-          Text('GIF search uses Tenor. Hush reaches it through Tor, so Tenor does not see your address, but it does see what you search for. Add your own free Tenor API key to turn it on.', textAlign: TextAlign.center, style: tt.bodyMedium),
+          Text('GIF search uses GIPHY. Hush reaches it through Tor, so GIPHY does not see your address, but it does see what you search for. Add your own free GIPHY API key to turn it on.', textAlign: TextAlign.center, style: tt.bodyMedium),
           const SizedBox(height: 14),
-          FilledButton.tonal(onPressed: _askKey, child: const Text('Add a Tenor key')),
+          FilledButton.tonal(onPressed: _askKey, child: const Text('Add a GIPHY key')),
         ]),
       );
     }
@@ -297,7 +297,7 @@ class _GifTrayState extends State<_GifTray> with SingleTickerProviderStateMixin 
           },
         ),
       ),
-      TextButton(onPressed: _askKey, child: const Text('Change Tenor key')),
+      TextButton(onPressed: _askKey, child: const Text('Change GIPHY key')),
     ]);
   }
 
@@ -306,9 +306,9 @@ class _GifTrayState extends State<_GifTray> with SingleTickerProviderStateMixin 
     final ok = await showHushDialog<bool>(
       context,
       (ctx) => AlertDialog(
-        title: const Text('Tenor API key'),
+        title: const Text('GIPHY API key'),
         content: Column(mainAxisSize: MainAxisSize.min, children: [
-          const Text('Get a free key from Google (Tenor API). It stays on this device. Leave empty to turn search off.'),
+          const Text('Get a free key at developers.giphy.com (create an app, choose API). It stays on this device. Leave empty to turn search off.'),
           const SizedBox(height: 12),
           TextField(controller: ctl, autocorrect: false, enableSuggestions: false, decoration: const InputDecoration(labelText: 'API key')),
         ]),

@@ -9,6 +9,9 @@ import 'package:ffi/ffi.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart' show Color;
 
+import 'community.dart';
+import 'reply.dart';
+
 DynamicLibrary _lib() {
   if (Platform.isAndroid || Platform.isLinux) return DynamicLibrary.open('libhush_core.so');
   if (Platform.isWindows) return DynamicLibrary.open('hush_core.dll');
@@ -148,7 +151,10 @@ class Prof {
 }
 
 class Chat {
-  Chat(this.i, this.title, this.kind, this.unread, this.online, this.last, this.pk, this.ttl, [this.gcolor = 0, this.gicon = 0, this.mute = 0, this.inc = 0, this.pres, this.gpic, this.key = '']);
+  Chat(this.i, this.title, this.kind, this.unread, this.online, this.last, this.pk, this.ttl, [this.gcolor = 0, this.gicon = 0, this.mute = 0, this.inc = 0, this.pres, this.gpic, this.key = '', this.ment = false]);
+
+  /// The newest message mentions you.
+  final bool ment;
   final int gcolor, gicon;
 
   /// Unix seconds until notifications are muted (0 = not muted).
@@ -196,7 +202,12 @@ class Dev {
 }
 
 class Line {
-  Line(this.ts, this.who, this.col, this.text, this.sys, [this.file, this.rep = 0]);
+  Line(this.ts, this.who, this.col, this.text, this.sys, [this.file, this.rep = 0, this.id = 0, this.by = '', this.pin = false, this.del = false]);
+
+  /// Message id (0 = none), the writer's key (hex), pinned, deleted for everyone.
+  final int id;
+  final String by;
+  final bool pin, del;
 
   /// How many extra times this same notice came in a row.
   final int rep;
@@ -204,6 +215,12 @@ class Line {
   final String who, text;
   final bool sys;
   final FileRef? file;
+}
+
+class Pin {
+  const Pin(this.id, this.who, this.text);
+  final int id;
+  final String who, text;
 }
 
 /// One person in a group chat.
@@ -318,6 +335,9 @@ class Hush extends ChangeNotifier {
   int tz = 0;
   List<Chat> chats = [];
   List<Line> lines = [];
+
+  /// Pinned messages of the open chat (newest first).
+  List<Pin> pins = [];
   List<Contact> contacts = [];
   List<Req> requests = [];
   GroupInfo? group;
@@ -327,6 +347,9 @@ class Hush extends ChangeNotifier {
 
   /// What I show my friends.
   Presence myPres = Presence.none;
+
+  /// Your own key (hex); the first 8 characters identify you in @mentions.
+  String myPkHex = '';
 
   /// True on a linked device that is not the main one: it mirrors, but does not chat.
   bool standby = false;
@@ -340,6 +363,9 @@ class Hush extends ChangeNotifier {
 
   /// Called after every change from the engine (notifications hook in here).
   static void Function(Hush h)? onChange;
+
+  /// Community servers (Discord-style spaces run by someone with a server).
+  late final ComHub com = ComHub(this);
 
   /// My own public key (the part of the invite before the @).
   String get myId => invite.length >= 64 ? invite.substring(0, 64) : '';
@@ -367,12 +393,13 @@ class Hush extends ChangeNotifier {
     tz = m['tz'] as int;
     chats = [
       for (final c in m['convos'] as List)
-        Chat(c['i'], c['title'], c['kind'], c['unread'], c['online'], c['last'], c['pk'] ?? '', c['ttl'] ?? 0, (c['gcolor'] as num?)?.toInt() ?? 0, (c['gicon'] as num?)?.toInt() ?? 0,
-            (c['mute'] as num?)?.toInt() ?? 0, (c['inc'] as num?)?.toInt() ?? 0, Presence.from(c['pres']), c['gpic'] as String?, c['key'] as String? ?? '')
+        Chat(c['i'], c['title'], c['kind'], c['unread'], c['online'], plainPreview(c['last'] as String? ?? ''), c['pk'] ?? '', c['ttl'] ?? 0, (c['gcolor'] as num?)?.toInt() ?? 0, (c['gicon'] as num?)?.toInt() ?? 0,
+            (c['mute'] as num?)?.toInt() ?? 0, (c['inc'] as num?)?.toInt() ?? 0, Presence.from(c['pres']), c['gpic'] as String?, c['key'] as String? ?? '', mentionsMe(c['last'] as String? ?? '', m['myPk'] as String? ?? ''))
     ];
     lines = [
-      for (final l in m['lines'] as List) Line(l['ts'], l['who'], l['col'], l['text'], l['sys'], FileRef.from(l['file']), (l['rep'] as num?)?.toInt() ?? 0)
+      for (final l in m['lines'] as List) Line(l['ts'], l['who'], l['col'], l['text'], l['sys'], FileRef.from(l['file']), (l['rep'] as num?)?.toInt() ?? 0, (l['id'] as num?)?.toInt() ?? 0, (l['by'] as String?) ?? '', l['pin'] == true, l['del'] == true)
     ];
+    pins = [for (final p in (m['pins'] as List? ?? [])) Pin((p['id'] as num).toInt(), (p['who'] as String?) ?? '', (p['text'] as String?) ?? '')];
     group = GroupInfo.from(m['group']);
     sched = [for (final s in (m['sched'] as List? ?? [])) Sched(s['id'] as String, s['text'] as String, (s['at'] as num).toInt())];
     blocked = [for (final b in (m['blocked'] as List? ?? [])) Person(b['pk'], b['name'])];
@@ -380,6 +407,8 @@ class Hush extends ChangeNotifier {
     autoMedia = m['autoMedia'] as bool? ?? true;
     contacts = [for (final c in m['contacts'] as List) Contact(c['name'], c['fp'], c['pk'] ?? '', Prof.fromJson(c['profile']), c['state'] ?? 0, Presence.from(c['pres']))];
     myPres = Presence.from(m['myPres']) ?? Presence.none;
+    myPkHex = (m['myPk'] as String?) ?? '';
+    com.ingest(m['coms'] as List?, m['comEv'] as List?);
     standby = m['standby'] as bool? ?? false;
     restart = m['restart'] as bool? ?? false;
     devId = m['devId'] as String? ?? '';
@@ -457,6 +486,17 @@ class Hush extends ChangeNotifier {
 
   // ---- mute
   /// minutes: 0 = unmute, -1 = until I unmute.
+  /// Delete a message for everyone (only if you wrote it, or you moderate the chat).
+  void deleteMsg(int id) => submit('/ctl ${jsonEncode({'c': 'del', 't': id})}');
+
+  void pinMsg(int id, bool on) => submit('/ctl ${jsonEncode({'c': 'pin', 't': id, 'on': on})}');
+
+  /// Remove a message from this device only.
+  void removeLocal(int id) => submit('/lrm $id');
+
+  /// Send a copy of [text] (already encoded) to another chat.
+  void forward(int chatIndex, String text) => submit('/fwd $chatIndex $text');
+
   void mute(int chatIndex, int minutes) => submit('/mute $chatIndex ${minutes < 0 ? 'forever' : minutes}');
 
   // ---- what I'm doing

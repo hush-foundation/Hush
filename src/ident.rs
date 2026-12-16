@@ -38,6 +38,14 @@ pub fn verify(pk: &[u8; 32], msg: &[u8], sig: &[u8]) -> bool {
     vk.verify_strict(msg, &Signature::from_bytes(&arr)).is_ok()
 }
 
+/// A community server: its key, where to reach it, and the name we saw last.
+#[derive(Serialize, Deserialize, Clone)]
+pub struct ComRec {
+    pub pk: String,
+    pub addr: String,
+    pub name: String,
+}
+
 #[derive(Serialize, Deserialize, Clone)]
 pub struct Contact {
     pub name: String,
@@ -157,6 +165,9 @@ pub struct Vault {
     /// Set to stop pictures, videos and audio from friends opening by themselves.
     #[serde(default)]
     pub no_auto_media: bool,
+    /// Community servers we know (the app keeps what they send in memory; the server is the source of truth).
+    #[serde(default)]
+    pub coms: Vec<ComRec>,
     /// Muted chats: conversation key -> unix time it ends (a far date means "until I unmute").
     #[serde(default)]
     pub mutes: HashMap<String, u64>,

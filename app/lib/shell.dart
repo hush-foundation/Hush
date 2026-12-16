@@ -8,6 +8,7 @@ import 'profile.dart';
 import 'presence.dart';
 import 'settings.dart';
 import 'settings_hub.dart';
+import 'skin.dart';
 import 'themes_page.dart';
 import 'version.dart';
 import 'widgets.dart';
@@ -380,17 +381,21 @@ class SideRail extends StatelessWidget {
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final unread = h.chats.fold<int>(0, (a, c) => a + c.unread);
+    int count(TabDef t) => t.id == 'chats' ? unread : (t.id == 'friends' ? h.requests.length : 0);
     return GlassBox(radius: 0, child: NavigationRail(
       backgroundColor: cs.surfaceContainerLow.withOpacity(.6),
       selectedIndex: index,
       onDestinationSelected: onSelect,
-      labelType: NavigationRailLabelType.all,
+      labelType: switch (Skin.navLabels) { 1 => NavigationRailLabelType.selected, 2 => NavigationRailLabelType.none, _ => NavigationRailLabelType.all },
       indicatorColor: cs.primaryContainer,
       leading: const Padding(padding: EdgeInsets.only(top: 14, bottom: 14), child: GlowLogo(size: 42)),
       destinations: [
-        NavigationRailDestination(icon: Badge(isLabelVisible: unread > 0, label: Text('$unread'), child: const Icon(Icons.chat_bubble_outline)), selectedIcon: const Icon(Icons.chat_bubble), label: const Text('Chats')),
-        NavigationRailDestination(icon: Badge(isLabelVisible: h.requests.isNotEmpty, label: Text('${h.requests.length}'), child: const Icon(Icons.people_outline)), selectedIcon: const Icon(Icons.people), label: const Text('Friends')),
-        const NavigationRailDestination(icon: Icon(Icons.account_circle_outlined), selectedIcon: Icon(Icons.account_circle), label: Text('You')),
+        for (final t in Skin.tabs())
+          NavigationRailDestination(
+            icon: Badge(isLabelVisible: count(t) > 0, label: Text('${count(t)}'), child: Icon(t.icon)),
+            selectedIcon: Icon(t.selected),
+            label: Text(t.label),
+          ),
       ],
       trailing: Expanded(
         child: Align(

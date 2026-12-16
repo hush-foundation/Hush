@@ -4,11 +4,16 @@ import 'dart:ui' show ImageFilter;
 import 'package:flutter/material.dart';
 
 import 'account.dart';
+import 'skin.dart';
 import 'theme.dart';
+import 'dart:io' show File;
 
 /// Soft coloured halo. Use as `boxShadow`.
-List<BoxShadow> glow(Color c, {double blur = 28, double spread = 0, double a = .35}) =>
-    [BoxShadow(color: c.withOpacity(a), blurRadius: blur, spreadRadius: spread)];
+List<BoxShadow> glow(Color c, {double blur = 28, double spread = 0, double a = .35}) {
+  final k = Skin.glowK; // the "Glow" slider in Customize (0 = none)
+  if (k <= 0) return const [];
+  return [BoxShadow(color: c.withOpacity((a * k).clamp(0.0, 1.0)), blurRadius: blur * (.6 + .4 * k), spreadRadius: spread)];
+}
 
 /// Fade + slide in once, optionally after a delay (ms). Stagger a column of these for a calm entrance.
 class Reveal extends StatefulWidget {
@@ -106,7 +111,12 @@ class _GlowLogoState extends State<GlowLogo> with SingleTickerProviderStateMixin
         decoration: BoxDecoration(borderRadius: r, boxShadow: glow(cs.primary, blur: 22 + 26 * _c.value, spread: 1 + 3 * _c.value, a: .16 + .22 * _c.value)),
         child: child,
       ),
-      child: ClipRRect(borderRadius: r, child: Image.asset('assets/logo.png', width: widget.size, height: widget.size)),
+      child: ClipRRect(
+        borderRadius: r,
+        child: Skin.logoPath == null
+            ? Image.asset('assets/logo.png', width: widget.size, height: widget.size)
+            : Image.file(File(Skin.logoPath!), width: widget.size, height: widget.size, fit: BoxFit.cover, errorBuilder: (_, __, ___) => Image.asset('assets/logo.png', width: widget.size, height: widget.size)),
+      ),
     );
   }
 }

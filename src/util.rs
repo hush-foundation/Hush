@@ -42,6 +42,32 @@ pub fn clean(s: &str) -> String {
         .collect()
 }
 
+/// Like [`clean`], but keeps line breaks and tabs so messages can have several lines.
+/// More than two blank lines in a row are squeezed.
+pub fn clean_text(s: &str) -> String {
+    let t: String = s
+        .chars()
+        .filter(|c| {
+            (*c == '\n' || *c == '\t' || !c.is_control())
+                && !matches!(*c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{200e}' | '\u{200f}')
+        })
+        .collect();
+    let mut out = String::with_capacity(t.len());
+    let mut nl = 0;
+    for c in t.chars() {
+        if c == '\n' {
+            nl += 1;
+            if nl > 3 {
+                continue;
+            }
+        } else {
+            nl = 0;
+        }
+        out.push(c);
+    }
+    out
+}
+
 /// Short human-checkable fingerprint of a public key.
 pub fn fp(pk: &[u8; 32]) -> String {
     let h = Blake2s256::digest(pk);

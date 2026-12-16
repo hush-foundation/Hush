@@ -11,6 +11,17 @@ class Release {
 
 /// Newest first.
 const releases = <Release>[
+  Release('0.7.0', 'Dec 2026', 'Markdown, replies, link cards, communities and full customization', [
+    'A real writer: Discord-style markdown with a formatting bar and live preview, plus @mentions in every kind of chat',
+    'Reply (swipe or hold), copy, forward to any chat, pin, and delete your own messages, or others\' when you have the right in that chat or group',
+    'Link cards: a GitHub repository, a video or any page shows a card built through Tor by the sender. You only touch the site if you tap to load the picture',
+    'Communities: join a server someone hosts, with categories, text, announcement and forum channels, roles, join questions, moderation, scheduled messages and a screenshot blocker option',
+    'Customize everything: colours, shapes, bars, tabs, layout, your own logo, wallpapers inside chat bubbles, quick looks and shareable looks',
+    'GIPHY replaces Tenor for GIF search, still through Tor with your own key',
+    'The screenshot blocker is more reliable on Android and Windows, and on Linux the chat now hides when you switch away and says it cannot be blocked',
+    'Friends show with their real names instead of a short code once you are friends',
+    'The app lock no longer asks every time you leave. It is off by default; turn it on in Settings',
+  ]),
   Release('0.6.5', 'Dec 2026', 'Sync, status, GIFs and smoother menus', [
     'Use one account on two devices with no server: pair with a one-time code over Tor. Contacts, groups, profile, settings and chats stay in step; one device is main, the other takes over with one tap',
     'What are you up to? Set Online, Away, Busy or Invisible and an activity (Playing, Listening, Working…) with a timer. Friends see it live, straight from you. You show as Away when you leave the app',

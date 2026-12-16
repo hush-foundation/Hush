@@ -116,15 +116,16 @@ class Walls {
 
 /// Paints a wallpaper behind everything else.
 class WallpaperLayer extends StatelessWidget {
-  const WallpaperLayer(this.spec, {super.key});
+  const WallpaperLayer(this.spec, {super.key, this.cacheWidth = 1440});
   final WallSpec spec;
+  final int cacheWidth;
 
   @override
   Widget build(BuildContext context) {
     if (!spec.active) return const SizedBox.shrink();
     Widget bg;
     if (spec.image != null) {
-      bg = Image.file(File(spec.image!), fit: BoxFit.cover, cacheWidth: 1440, gaplessPlayback: true, errorBuilder: (_, __, ___) => const SizedBox.shrink());
+      bg = Image.file(File(spec.image!), fit: BoxFit.cover, cacheWidth: cacheWidth, gaplessPlayback: true, errorBuilder: (_, __, ___) => const SizedBox.shrink());
     } else {
       bg = DecoratedBox(decoration: BoxDecoration(gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: wallPresets[spec.preset].colors)));
     }

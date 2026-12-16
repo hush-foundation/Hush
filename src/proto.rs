@@ -274,6 +274,15 @@ pub struct Inner {
     pub kind: Kind,
 }
 
+/// One message between a client and a community server: a single UTF-8 JSON document.
+/// The documents are described in docs/COMMUNITY_PROTOCOL.md. Servers can use this crate for the link
+/// (`hush::net`) and for framing (`enc` / `dec` of `ComFrame`).
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct ComFrame(pub String);
+
+/// Largest JSON document in one frame.
+pub const COM_MAX: usize = 60_000;
+
 /// Client -> relay.
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub enum C2S {
